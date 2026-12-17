@@ -1,0 +1,721 @@
+diff --git a/src/xenoid/live_observe.py b/src/xenoid/live_observe.py
+--- a/src/xenoid/live_observe.py
++++ b/src/xenoid/live_observe.py
+@@ -764,17 +764,19 @@
+             "observations.proxyEngine",
+             "components.proxy.engine",
+         )
+-        if not host:
++        if callable(getattr(manager, "proxy_engine_status", None)):
++            # Daemon reports are collected after the planner snapshot. Read the
++            # host counters after that report, too; an older cached sample can
++            # precede a successful probe. A failed fresh read must not fall back
++            # to stale proof or conceal a reset/generation/runtime change.
+             host = self._optional_call(manager, "proxy_engine_status", budget)
+-        snapshot_quarantine = _first_bool(
+-            _at(snapshot, "proxyQuarantined"),
+-            _at(snapshot, "components.proxy.quarantineRequired"),
+-            _at(host, "quarantined"),
+-        )
+-        if snapshot_quarantine is True:
+-            checks.add("proxyHostQuarantine", False, "proxy_quarantined")
+-        else:
+-            checks.add("proxyHostQuarantine", True, "proxy_quarantined")
++        # Planner quarantine intent is distinct from the host's live state.
++        host_quarantined = (
++            _at(snapshot, "proxyQuarantined") is True
++            or host.get("quarantined") is True
++            or host.get("phase") in ("quarantine", "quarantined")
++        )
++        checks.add("proxyHostQuarantine", not host_quarantined, "proxy_quarantined")
+
+         disabled_proof = False
+         if enabled is True:
+diff --git a/scripts/xenoid-proxy-engine.py b/scripts/xenoid-proxy-engine.py
+--- a/scripts/xenoid-proxy-engine.py
++++ b/scripts/xenoid-proxy-engine.py
+@@ -1050,7 +1050,12 @@
+  if commit:
+   if o["phase"]!="applied-pending" or not isinstance(o.get("candidate"),dict):raise Error("apply_not_pending")
+   meta=o["candidate"];path=Path(meta["path"]);_,tp,dp,cp,secret,udp_allowed,ipv6_allowed=candidate_config(m,path,meta["name"]);pending=checked_process(m,proc_path(m,"pending-process"),meta["generation"],meta["name"])
+-  configure(m,meta["name"],tp,dp,udp_allowed,ipv6_allowed);health(m,None,(tp,dp,cp),secret,udp_allowed,ipv6_allowed,{"stateName":"pending-process","generation":pending["generation"],"candidate":pending["candidate"]});activate(m,meta["name"])
++  # Staging already configured/activated this candidate before the agent's
++  # successful Android probe. Reapplying those rules here would flush the
++  # meters and invalidate that proof without changing generation/runtimeEpoch.
++  health(m,None,(tp,dp,cp),secret,udp_allowed,ipv6_allowed,{"stateName":"pending-process","generation":pending["generation"],"candidate":pending["candidate"]})
++  observed=status(m,o,expected_generation=meta["generation"])
++  if (observed.get("ok") is not True or observed.get("structuralApplied") is not True or observed.get("phase")!="active" or observed.get("generation")!=meta["generation"] or any(observed.get(key)!=m[key] for key in ("instanceId","resourceTag","runtimeEpoch","manifestDigest"))):raise Error("engine_structure_mismatch")
+   config_path=Path(m["paths"]["config"]);candidate_bytes=path.read_bytes();proxy_user=pwd.getpwnam(m["users"]["proxy"])
+   stop(m,"process");os.replace(proc_path(m,"pending-process"),proc_path(m,"process"));atomic(config_path,candidate_bytes,0o640,0,proxy_user.pw_gid)
+   o["appliedGeneration"],o["activeCandidate"]=meta["generation"],meta["name"];o["candidate"]=o["previous"]=None;o["phase"]="applied";save_owner(m,o);return
+diff --git a/src/xenoid/backend.py b/src/xenoid/backend.py
+--- a/src/xenoid/backend.py
++++ b/src/xenoid/backend.py
+@@ -4780,17 +4780,32 @@
+         records = self._parse_exit_info(payload, packages)
+         if records is None or len(records) > 32:
+             return unavailable
++        # A container keeps the host kernel's uptime across Android soft
++        # reboots. Exit records from a previous Android userspace must not
++        # permanently poison a healthy new boot. Pin the current system_server
++        # process on both sides of the guest-clock sample; never erase history
++        # or accept a boot boundary that cannot be independently read back.
++        server_before = self._microg_process_identity("system_server")
++        ticks_output = self._adb_shell_text(["getconf", "CLK_TCK"], timeout=10)
+         uptime_output = self._adb_shell_text(["cat", "/proc/uptime"], timeout=10)
+         epoch_output = self._adb_shell_text(["date", "+%s"], timeout=10)
+         zone_output = self._adb_shell_text(["date", "+%z"], timeout=10)
+-        if not uptime_output or not epoch_output:
++        server_after = self._microg_process_identity("system_server")
++        if (server_before is None or server_after != server_before
++                or not ticks_output or not uptime_output or not epoch_output):
+             return unavailable
+         try:
++            ticks_per_second = int(ticks_output.strip())
+             uptime_seconds = float(uptime_output.split()[0])
+             now_seconds = int(epoch_output.strip())
+-        except (ValueError, IndexError):
++            start_ticks = server_before[1]
++            if (ticks_per_second <= 0 or type(start_ticks) is not int or start_ticks <= 0
++                    or not 0 <= uptime_seconds < float("inf") or now_seconds <= 0
++                    or start_ticks / ticks_per_second > uptime_seconds + 1):
++                return unavailable
++            boot_epoch = now_seconds - uptime_seconds + start_ticks / ticks_per_second
++        except (ValueError, IndexError, TypeError, OverflowError, ZeroDivisionError):
+             return unavailable
+-        boot_epoch = now_seconds - uptime_seconds
+         relevant: dict[str, list[dict[str, Any]]] = {package: [] for package in packages}
+         for record in records:
+             package = record["package"]
+@@ -4802,10 +4817,14 @@
+             timestamp = self._parse_exit_timestamp(record["timestamp"], (zone_output or "").strip())
+             if timestamp is None:
+                 return unavailable
+-            if timestamp < boot_epoch - 60:
++            # Guest date has one-second precision. Keep boundary-adjacent
++            # records rather than classifying a fresh ANR as an old one.
++            if timestamp > now_seconds + 1:
++                return unavailable
++            if timestamp < boot_epoch - 1:
+                 continue
+             relevant[package].append({"reason": reason, "timestamp": timestamp})
+-        now = time.time()
++        now = now_seconds
+         for package, entries in relevant.items():
+             crash_recent = 0
+             for entry in entries:
+@@ -7332,16 +7351,31 @@
+             and isinstance(proxy_engine.get("generation"), int)
+             else None
+         )
++        # The host engine proves structure/counters; the daemon's matching
++        # report and Android probe prove the enabled data plane. Use the same
++        # strict live acceptance contract as final startup, not the host's
++        # dataPlaneVerified flag (which is intentionally true only for off).
++        try:
++            from .live_observe import LiveAcceptance, _Budget, _Checks
++
++            proxy_checks = _Checks()
++            LiveAcceptance(self)._proxy_checks(
++                self,
++                {"proxyEngine": proxy_engine},
++                {"proxyGeneration": proxy_generation,
++                 "runtimeEpoch": bootstrap.get("runtimeEpoch") if isinstance(bootstrap, Mapping) else None},
++                {},
++                {"proxy": proxy_desired if isinstance(proxy_desired, Mapping) else {},
++                 "bootstrap": bootstrap if isinstance(bootstrap, Mapping) else {}},
++                _Budget(None),
++                proxy_checks,
++            )
++            proxy_matching = proxy_checks.first_failure() is None
++        except Exception:
++            proxy_matching = False
+         proxy_state = (
+-            "matching"
+-            if isinstance(proxy_engine, Mapping)
+-            and proxy_engine.get("ok") is True
+-            and (
+-                proxy_engine.get("dataPlaneVerified") is True
+-                or proxy_engine.get("phase") in {"off", "disabled"}
+-            )
+-            else "pending"
+-            if isinstance(proxy_daemon, Mapping)
++            "matching" if proxy_matching
++            else "pending" if isinstance(proxy_daemon, Mapping)
+             else "unknown"
+         )
+         pending = self._observe_pending_operations()
+@@ -8751,6 +8785,8 @@
+         *,
+         deadline: Optional[float] = None,
+     ) -> tuple[set[str], bool]:
++        if type(self.lease.rootd_port) is not int or not 1 <= self.lease.rootd_port <= 65535:
++            return set(), True
+         expected_port = format(self.lease.rootd_port, "04X")
+         loopback = {
+             "0100007F",
+@@ -8760,12 +8796,13 @@
+         conflict = False
+         for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+             output = self._rootd_output(
+-                ["cat", path],
++                ["awk", "-v", "port=:" + expected_port,
++                 'FNR == 1 || ($4 == "0A" && toupper(substr($2, length($2)-4)) == port)', path],
+                 limit=64 * 1024,
+                 deadline=deadline,
+             )
+             if output is None:
+-                continue
++                return set(), True  # An unreadable listener table is not a free port.
+             for line in output.splitlines()[1:]:
+                 fields = line.split()
+                 if len(fields) < 10 or fields[3] != "0A":
+@@ -8872,11 +8909,14 @@
+         deadline: Optional[float] = None,
+     ) -> tuple[Optional[dict[str, Any]], str]:
+         exists = self._rootd_output(
+-            ["test", "-e", _ROOTD_PROCESS_RECORD],
++            ["sh", "-c", f"if [ -e {_ROOTD_PROCESS_RECORD} ] || [ -L {_ROOTD_PROCESS_RECORD} ]; "
++             "then printf present; else printf absent; fi"],
+             deadline=deadline,
+         )
+-        if exists is None:
++        if exists == "absent":
+             return None, "absent"
++        if exists != "present":
++            return None, "invalid"
+         directory = self._rootd_stat(
+             _ROOTD_RUN_DIRECTORY,
+             deadline=deadline,
+@@ -8925,6 +8965,15 @@
+             deadline=deadline,
+         )
+         if current_stat is None:
++            presence = self._rootd_output(
++                ["sh", "-c", f"if [ -d /proc/{document['pid']} ]; then printf present; else printf absent; fi"],
++                deadline=deadline,
++            )
++            return None, "stale" if presence == "absent" else "invalid"
++        current_start = self._proc_start_time(current_stat)
++        if current_start is None:
++            return None, "invalid"
++        if current_start != document["startTime"]:
+             return None, "stale"
+         identity = self._rootd_process_identity(
+             document["pid"],
+@@ -8938,7 +8987,7 @@
+             identity is None
+             or identity["startTime"] != document["startTime"]
+         ):
+-            return None, "stale"
++            return None, "invalid"
+         return identity, "valid"
+
+     def _rootd_authentication(
+@@ -8955,6 +9004,12 @@
+         if timeout == 0.0:
+             return "rootd_unavailable"
+         status = client.root_status(timeout=timeout)
++        if isinstance(status, dict) and (
++            status.get("httpStatus") == 401
++            or status.get("error") in {"unauthorized", "rootd_unauthorized", "daemon_unauthorized"}
++            or status.get("errorCode") in {"rootd_unauthorized", "daemon_unauthorized"}
++        ):
++            return "rootd_unauthorized"
+         if (
+             isinstance(status, dict)
+             and status.get("ok") is True
+@@ -8965,13 +9020,108 @@
+             )
+         ):
+             return "ok"
+-        if isinstance(status, dict) and (
+-            status.get("httpStatus") == 401
+-            or status.get("error") in {"unauthorized", "rootd_unauthorized"}
+-            or status.get("errorCode") == "rootd_unauthorized"
++        return "rootd_unavailable"
++
++    def _rootd_owned_authentication(
++        self,
++        client: DaemonClient,
++        owned: Mapping[str, Any],
++        expected_container_id: str,
++        candidate_digest: str,
++        token: str,
++        *,
++        deadline: float,
++    ) -> str:
++        """Authenticate a current owned helper even while Android is restarting."""
++        try:
++            authentication = self._rootd_authentication(client, deadline=deadline)
++        except (OSError, subprocess.SubprocessError):
++            authentication = "rootd_unavailable"
++        if authentication != "rootd_unavailable":
++            return authentication
++        if (not isinstance(expected_container_id, str)
++                or re.fullmatch(r"[0-9a-f]{64}", expected_container_id) is None
++                or not isinstance(candidate_digest, str)
++                or re.fullmatch(r"[0-9a-f]{64}", candidate_digest) is None
++                or not isinstance(token, str) or re.fullmatch(r"[0-9a-f]{32}", token) is None
++                or not isinstance(owned, Mapping)
++                or owned.get("digest") != candidate_digest
++                or owned.get("executable") != _ROOTD_REMOTE_PATH
++                or type(owned.get("pid")) is not int or owned["pid"] <= 1
++                or type(owned.get("startTime")) is not int or owned["startTime"] < 0):
++            return "rootd_resource_conflict"
++
++        def unchanged() -> bool:
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                return False
++            container, _ = self._owned_container_record(timeout=min(5.0, remaining))
++            if not isinstance(container, Mapping) or container.get("Id") != expected_container_id:
++                return False
++            current, state = self._rootd_owned_process(deadline=deadline)
++            if state != "valid" or current != owned or time.monotonic() >= deadline:
++                return False
++            container, _ = self._owned_container_record(timeout=min(5.0, deadline - time.monotonic()))
++            return (isinstance(container, Mapping) and container.get("Id") == expected_container_id
++                    and time.monotonic() < deadline)
++
++        if not unchanged():
++            return "rootd_unavailable" if time.monotonic() >= deadline else "rootd_resource_conflict"
++        try:
++            response = self._rootd_exec("id -u", token, deadline=deadline, timeout_ms=5000)
++        except (OSError, subprocess.SubprocessError):
++            return "rootd_unavailable"
++        if isinstance(response, Mapping) and (
++            response.get("httpStatus") == 401
++            or response.get("error") in {"unauthorized", "rootd_unauthorized", "daemon_unauthorized"}
++            or response.get("errorCode") in {"rootd_unauthorized", "daemon_unauthorized"}
+         ):
+             return "rootd_unauthorized"
+-        return "rootd_unavailable"
++        if (not isinstance(response, Mapping) or response.get("ok") is not True
++                or type(response.get("exitCode")) is not int or response["exitCode"] != 0
++                or not isinstance(response.get("stdout"), str) or response["stdout"].strip() != "0"):
++            return "rootd_unavailable"
++        if not unchanged():
++            return "rootd_unavailable" if time.monotonic() >= deadline else "rootd_resource_conflict"
++        return "ok"
++
++    def _rootd_deployed_candidate(
++        self,
++        expected_container_id: str,
++        candidate_digest: str,
++        candidate_size: int,
++        *,
++        deadline: float,
++    ) -> tuple[Optional[tuple], bool]:
++        """Prove an identical published file without depending on ADB transport.
++
++        The boolean separately proves container ownership. An untrusted or
++        missing file may use normal deployment; an unknown container may not.
++        """
++        def owned_container() -> bool:
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                return False
++            container, _ = self._owned_container_record(timeout=min(5.0, remaining))
++            return (isinstance(container, Mapping) and container.get("Id") == expected_container_id
++                    and time.monotonic() < deadline)
++
++        if (not isinstance(expected_container_id, str)
++                or re.fullmatch(r"[0-9a-f]{64}", expected_container_id) is None
++                or not isinstance(candidate_digest, str)
++                or re.fullmatch(r"[0-9a-f]{64}", candidate_digest) is None
++                or type(candidate_size) is not int or candidate_size <= 0
++                or not owned_container()):
++            return None, False
++        metadata = self._rootd_stat(_ROOTD_REMOTE_PATH, deadline=deadline)
++        proven = None
++        if (metadata is not None and metadata[2] == 0 and stat.S_ISREG(metadata[3])
++                and stat.S_IMODE(metadata[3]) == 0o755 and metadata[4] == 1
++                and metadata[5] == candidate_size
++                and self._rootd_remote_digest(_ROOTD_REMOTE_PATH, deadline=deadline) == candidate_digest
++                and self._rootd_stat(_ROOTD_REMOTE_PATH, deadline=deadline) == metadata):
++            proven = metadata
++        return (proven, True) if owned_container() else (None, False)
+
+     def _terminate_rootd_process(
+         self,
+@@ -9149,6 +9299,102 @@
+             deadline=deadline,
+         ), True
+
++    def _recover_current_rootd_orphan(
++        self,
++        expected_container_id: str,
++        candidate_digest: str,
++        token: str,
++        *,
++        deadline: float,
++    ) -> tuple[bool, bool]:
++        """Replace only a fully proven, authenticated current rootd orphan.
++
++        A replaced executable can leave its old listener alive after the stale
++        process record was removed. Never manufacture an ownership record or
++        apply legacy GET authentication to this current POST protocol.
++        """
++        pids = self._rootd_output(["pidof", "xenoid-rootd"], limit=256, deadline=deadline)
++        if pids is None:
++            return False, False
++        values = pids.split()
++        if len(values) != 1 or not values[0].isdigit() or int(values[0]) <= 1:
++            return False, True
++        pid = int(values[0])
++        if re.fullmatch(r"[0-9a-f]{64}", candidate_digest) is None:
++            return False, True
++
++        def inspect() -> Optional[dict[str, Any]]:
++            container, _ = self._owned_container_record(timeout=max(0.0, min(5.0, deadline - time.monotonic())))
++            if not isinstance(container, Mapping) or container.get("Id") != expected_container_id:
++                return None
++            absent = self._rootd_output(
++                ["sh", "-c", f"test ! -e {_ROOTD_PROCESS_RECORD} && test ! -L {_ROOTD_PROCESS_RECORD}"],
++                deadline=deadline,
++            )
++            directory = self._rootd_stat(_ROOTD_RUN_DIRECTORY, deadline=deadline)
++            deployed = self._rootd_stat(_ROOTD_REMOTE_PATH, deadline=deadline)
++            if (absent is None or directory is None or directory[2] != 0
++                    or not stat.S_ISDIR(directory[3]) or stat.S_IMODE(directory[3]) != 0o700
++                    or deployed is None or deployed[2] != 0 or not stat.S_ISREG(deployed[3])
++                    or stat.S_IMODE(deployed[3]) != 0o755 or deployed[4] != 1):
++                return None
++            process = self._rootd_output(["cat", f"/proc/{pid}/stat"], deadline=deadline)
++            status = self._rootd_output(["cat", f"/proc/{pid}/status"], limit=64 * 1024, deadline=deadline)
++            executable = self._rootd_output(["readlink", f"/proc/{pid}/exe"], deadline=deadline)
++            command = self._rootd_output(["cat", f"/proc/{pid}/cmdline"], deadline=deadline)
++            if process is None or status is None or command is None:
++                return None
++            start = self._proc_start_time(process)
++            uid = next((line.partition(":")[2].split() for line in status.splitlines() if line.startswith("Uid:")), [])
++            arguments = command.removesuffix("\0").split("\0")
++            if (start is None or uid != ["0"] * 4
++                    or executable not in {_ROOTD_REMOTE_PATH, _ROOTD_REMOTE_PATH + " (deleted)"}
++                    or arguments != [_ROOTD_REMOTE_PATH, str(self.lease.rootd_port), _ROOTD_RUN_DIRECTORY]):
++                return None
++            running = self._rootd_stat(f"/proc/{pid}/exe", follow=True, deadline=deadline)
++            if (running is None or running[2] != 0 or not stat.S_ISREG(running[3])
++                    or stat.S_IMODE(running[3]) != 0o755 or running[0] != deployed[0]
++                    or running[5] != deployed[5]):
++                return None
++            if executable.endswith(" (deleted)"):
++                if running[4] != 0 or running[:2] == deployed[:2]:
++                    return None
++            elif running[4] != 1 or running[:2] != deployed[:2]:
++                return None
++            if (self._rootd_remote_digest(f"/proc/{pid}/exe", deadline=deadline) != candidate_digest
++                    or self._rootd_remote_digest(_ROOTD_REMOTE_PATH, deadline=deadline) != candidate_digest):
++                return None
++            inodes, conflict = self._rootd_port_inodes(deadline=deadline)
++            descriptors = self._rootd_output(["ls", "-l", f"/proc/{pid}/fd"], limit=64 * 1024, deadline=deadline)
++            if conflict or len(inodes) != 1 or descriptors is None:
++                return None
++            inode = next(iter(inodes))
++            if f"socket:[{inode}]" not in descriptors:
++                return None
++            # Require a sole process owning this listener, not just a matching
++            # descriptor in one candidate process. No command lines are read.
++            owners = self._rootd_output([
++                "sh", "-c", "set -o pipefail; ls -l /proc/[0-9]*/fd 2>/dev/null | awk -v needle="
++                + shlex.quote(f"socket:[{inode}]")
++                + " '/^\\/proc\\/[0-9]+\\/fd:$/ {split($0,a,\"/\"); pid=a[3]} $NF==needle {print pid}'",
++            ], limit=256, deadline=deadline)
++            if owners is None or set(owners.split()) != {str(pid)}:
++                return None
++            return {"pid": pid, "startTime": start, "digest": candidate_digest, "executable": executable,
++                    "containerId": expected_container_id, "directory": directory,
++                    "runningStat": running, "deployedStat": deployed, "socketInode": inode}
++
++        identity = inspect()
++        if identity is None:
++            return False, True
++        authenticated = self._rootd_exec("id -u", token, deadline=deadline, timeout_ms=5000)
++        if (not isinstance(authenticated, Mapping) or authenticated.get("ok") is not True
++                or authenticated.get("exitCode") != 0 or str(authenticated.get("stdout", "")).strip() != "0"):
++            return False, True
++        if inspect() != identity:
++            return False, True
++        return self._terminate_rootd_process(identity, deadline=deadline), True
++
+     def _launch_rootd_with_token(
+         self,
+         container_id: str,
+@@ -9277,6 +9523,7 @@
+             or re.fullmatch(r"[0-9a-f]{64}", container_id) is None
+         ):
+             return failure("rootd_resource_conflict")
++        expected_container_id = container_id
+         if not self._remove_legacy_android_rootd_token(
+             container_id,
+             deadline=deadline,
+@@ -9330,8 +9577,8 @@
+             return failure("rootd_unavailable")
+         legacy_adopted = False
+         if owned is not None:
+-            authentication = self._rootd_authentication(
+-                daemon_client,
++            authentication = self._rootd_owned_authentication(
++                daemon_client, owned, expected_container_id, candidate_digest, token,
+                 deadline=deadline,
+             )
+             if authentication == "ok" and owned["digest"] == candidate_digest:
+@@ -9344,6 +9591,10 @@
+                 }
+             if authentication == "rootd_unauthorized":
+                 return failure("rootd_unauthorized")
++            if owned["digest"] == candidate_digest:
++                # An unavailable Android API is not proof that this current
++                # owned helper is unhealthy. Keep it for an authenticated retry.
++                return failure(authentication)
+             if not self._terminate_rootd_process(owned, deadline=deadline):
+                 return failure(
+                     "rootd_unavailable"
+@@ -9373,10 +9624,18 @@
+         if inodes or listener_conflict:
+             if record_state != "absent" or listener_conflict:
+                 return failure("rootd_resource_conflict")
+-            adopted, legacy_seen = self._adopt_legacy_rootd(
+-                token,
+-                deadline=deadline,
+-            )
++            recovered, current_seen = self._recover_current_rootd_orphan(
++                container_id, candidate_digest, token, deadline=deadline,
++            )
++            if current_seen:
++                if not recovered:
++                    return failure("rootd_resource_conflict")
++                adopted, legacy_seen = True, False
++            else:
++                adopted, legacy_seen = self._adopt_legacy_rootd(
++                    token,
++                    deadline=deadline,
++                )
+             if not adopted:
+                 return failure(
+                     "rootd_unavailable"
+@@ -9385,42 +9644,51 @@
+                 )
+             legacy_adopted = legacy_seen
+
+-        push_timeout = remaining(15.0)
+-        if push_timeout <= 0:
+-            return failure("rootd_unavailable")
+-        push = self.adb(
+-            ["push", str(candidate), _ROOTD_REMOTE_PATH],
+-            timeout=push_timeout,
+-        )
+-        if push.get("ok") is not True:
+-            return failure(
+-                "rootd_unavailable"
+-                if remaining() <= 0
+-                else "rootd_deploy_failed"
+-            )
+-        for command in (
+-            ["chown", "0:0", _ROOTD_REMOTE_PATH],
+-            ["chmod", "0755", _ROOTD_REMOTE_PATH],
+-        ):
+-            command_timeout = remaining()
+-            if command_timeout <= 0:
++        inodes, listener_conflict = self._rootd_port_inodes(deadline=deadline)
++        if inodes or listener_conflict:
++            return failure("rootd_unavailable" if remaining() <= 0 else "rootd_resource_conflict")
++        deployed, container_owned = self._rootd_deployed_candidate(
++            expected_container_id, candidate_digest, candidate_state.st_size, deadline=deadline,
++        )
++        if not container_owned:
++            return failure("rootd_unavailable" if remaining() <= 0 else "rootd_resource_conflict")
++        if deployed is None:
++            push_timeout = remaining(15.0)
++            if push_timeout <= 0:
+                 return failure("rootd_unavailable")
+-            prepared = self.docker_exec(command, timeout=command_timeout)
+-            if prepared.get("ok") is not True:
++            push = self.adb(
++                ["push", str(candidate), _ROOTD_REMOTE_PATH],
++                timeout=push_timeout,
++            )
++            if push.get("ok") is not True:
+                 return failure(
+                     "rootd_unavailable"
+                     if remaining() <= 0
+                     else "rootd_deploy_failed"
+                 )
+-        if self._rootd_remote_digest(
+-            _ROOTD_REMOTE_PATH,
+-            deadline=deadline,
+-        ) != candidate_digest:
+-            return failure(
+-                "rootd_unavailable"
+-                if remaining() <= 0
+-                else "rootd_deploy_failed"
+-            )
++            for command in (
++                ["chown", "0:0", _ROOTD_REMOTE_PATH],
++                ["chmod", "0755", _ROOTD_REMOTE_PATH],
++            ):
++                command_timeout = remaining()
++                if command_timeout <= 0:
++                    return failure("rootd_unavailable")
++                prepared = self.docker_exec(command, timeout=command_timeout)
++                if prepared.get("ok") is not True:
++                    return failure(
++                        "rootd_unavailable"
++                        if remaining() <= 0
++                        else "rootd_deploy_failed"
++                    )
++            if self._rootd_remote_digest(
++                _ROOTD_REMOTE_PATH,
++                deadline=deadline,
++            ) != candidate_digest:
++                return failure(
++                    "rootd_unavailable"
++                    if remaining() <= 0
++                    else "rootd_deploy_failed"
++                )
+         cleanup_timeout = remaining()
+         if cleanup_timeout <= 0:
+             return failure("rootd_unavailable")
+@@ -9436,9 +9704,15 @@
+         container_id = container.get("Id") if isinstance(container, dict) else None
+         if (
+             not isinstance(container_id, str)
+-            or re.fullmatch(r"[0-9a-f]{64}", container_id) is None
++            or container_id != expected_container_id
+         ):
+             return failure("rootd_resource_conflict")
++        if deployed is not None:
++            current, container_owned = self._rootd_deployed_candidate(
++                expected_container_id, candidate_digest, candidate_state.st_size, deadline=deadline,
++            )
++            if not container_owned or current != deployed:
++                return failure("rootd_unavailable" if remaining() <= 0 else "rootd_resource_conflict")
+         launch_timeout = remaining(10.0)
+         if launch_timeout <= 0 or not self._launch_rootd_with_token(
+             container_id,
+@@ -9455,8 +9729,8 @@
+                 and state == "valid"
+                 and process["digest"] == candidate_digest
+             ):
+-                last_authentication = self._rootd_authentication(
+-                    daemon_client,
++                last_authentication = self._rootd_owned_authentication(
++                    daemon_client, process, expected_container_id, candidate_digest, token,
+                     deadline=deadline,
+                 )
+                 if last_authentication == "ok":
+@@ -9468,7 +9742,7 @@
+                         "legacyAdopted": legacy_adopted,
+                         "port": self.lease.rootd_port,
+                     }
+-                if last_authentication == "rootd_unauthorized":
++                if last_authentication in {"rootd_unauthorized", "rootd_resource_conflict"}:
+                     break
+             sleep_for = remaining(0.2)
+             if sleep_for > 0:
+diff --git a/scripts/test-convergence.py b/scripts/test-convergence.py
+--- a/scripts/test-convergence.py
++++ b/scripts/test-convergence.py
+@@ -1255,6 +1255,101 @@
+         "pending Google binding satisfied convergence acceptance",
+     )
+
++@case("proxyLiveAcceptanceDistinguishesPlannerIntent")
++def proxy_live_acceptance_distinguishes_planner_intent() -> None:
++    epoch = OBSERVATION_DIGEST
++    generation = 7
++    counters = {"ingress": 1, "proxyUplink": 1, "egress": 1}
++    capabilities = {
++        "v4DnsProxy": True,
++        "v4TcpProxy": True,
++        "v4UdpProxy": False,
++        "v6DnsProxy": False,
++        "v6TcpProxy": False,
++        "v6UdpProxy": False,
++    }
++    host = {
++        "ok": True,
++        "generation": generation,
++        "runtimeEpoch": epoch,
++        "phase": "active",
++        "structuralApplied": True,
++        "dataPlaneVerified": False,
++        "counters": counters,
++    }
++    report = {
++        "checkId": 1,
++        "generation": generation,
++        "phase": "active",
++        "structuralApplied": True,
++        "dataPlaneVerified": True,
++        "capabilities": capabilities,
++        "counters": counters,
++    }
++    daemon = {
++        "bootstrap": {"components": {"proxy": {"ok": True}}},
++        "proxy": {
++            "ok": True,
++            "stateReadable": True,
++            "enabled": True,
++            "configured": True,
++            "quarantined": False,
++            "udpAllowed": False,
++            "ipv6Allowed": False,
++            "generation": generation,
++            "runtimeEpoch": epoch,
++            "checkId": 1,
++            "report": report,
++            "probe": {"checkId": 1, "capabilities": capabilities},
++        },
++    }
++
++    def check(snapshot_overrides=None, host_overrides=None):
++        snapshot = {
++            "components": {
++                "proxy": {
++                    "quarantineRequired": True,
++                    "engine": {**host, **(host_overrides or {})},
++                },
++            },
++            **(snapshot_overrides or {}),
++        }
++        checks = live_observe._Checks()
++        live_observe.LiveAcceptance()._proxy_checks(
++            None,
++            snapshot,
++            {"proxyGeneration": generation, "runtimeEpoch": epoch},
++            {},
++            daemon,
++            live_observe._Budget(None),
++            checks,
++        )
++        return checks
++
++    observed = check()
++    require(observed.first_failure() is None, "planner intent rejected live proxy proof")
++
++    for name, overrides, host_overrides in (
++        ("snapshot flag", {"proxyQuarantined": True}, {}),
++        ("host flag", {"proxyQuarantined": False}, {"quarantined": True}),
++        ("host phase", {"proxyQuarantined": False}, {"phase": "quarantined"}),
++    ):
++        observed = check(overrides, host_overrides)
++        require(
++            observed.values["proxyHostQuarantine"]
++            == {"ok": False, "code": "proxy_quarantined"},
++            f"actual quarantine was ignored: {name}",
++        )
++
++    report["dataPlaneVerified"] = False
++    observed = check()
++    require(
++        observed.values["proxyDataPlane"]
++        == {"ok": False, "code": "proxy_data_plane_unverified"},
++        "proxy passed without daemon data-plane proof",
++    )
++
++
+ @case("googleBootstrapGateDispatch")
+ def google_bootstrap_gate_dispatch() -> None:
+     manager = object.__new__(RuntimeManager)

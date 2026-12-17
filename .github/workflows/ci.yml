@@ -1,0 +1,32 @@
+name: Verify native Fleet
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the dispatcher and native amd64 manager
+        run: |
+          for f in install.sh multiarch/*.sh multiarch/smoke/*.sh; do bash -n "$f"; done
+          python3 -m unittest discover -s multiarch/tests -v
+          python3 -B multiarch/bluetooth/test_run.py
+          curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-filesize 12000000 \
+            https://codeload.github.com/Umiade/xenoid/tar.gz/c07e56b4aef8cd7e4d56eed11c84781369d29997 \
+            -o "$RUNNER_TEMP/upstream.tar.gz"
+          python3 -B multiarch/port/test_stage.py --archive "$RUNNER_TEMP/upstream.tar.gz"
+          bash install.sh --archive "$RUNNER_TEMP/upstream.tar.gz" --stage "$RUNNER_TEMP/install"
+          "$RUNNER_TEMP/install/xenoid-fleet" --version
+      - name: Verify original ARM64 release, sources and historical controller inputs
+        run: bash multiarch/legacy-tests.sh

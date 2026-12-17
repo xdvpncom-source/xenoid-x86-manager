@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+upstream/
+toolchain/
+.xenoid/
+native/**/build/
+
+.DS_Store
+*.keystore
+*.p12
+*.apk
+*.idsig

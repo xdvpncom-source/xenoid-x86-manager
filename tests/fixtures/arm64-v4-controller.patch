@@ -1,0 +1,651 @@
+--- a/install.sh
++++ b/install.sh
+@@ -24,10 +24,9 @@
+ # Complete source128 before the unchanged base's automatic-create tail.
+ if [[ ${1:-} == --help ]]; then
+  cat <<'HELP'
+-Normal install: pinned v0.1.54 base, qualified v4 source128 and prebuilt Mesa YUV for new devices, then official create.
++Normal install: pinned v0.1.54 base, qualified v4 source128 and CPU Vulkan DS for new devices, then official create.
+ Options: --install-only, --accept-android-licenses, --check, --recover-owned, --rollback-successor, --rollback-cpu-default, --recover-cpu-default.
+ Vulkan v2: --status-vulkan-default, --stage-vulkan-default, --select-vulkan-default, --recover-vulkan-default, --rollback-vulkan-default.
+-Mesa YUV: --status-yuv-default, --stage-yuv-default, --select-yuv-default, --recover-yuv-default, --rollback-yuv-default.
+ Vulkan DS: --status-ds-default, --stage-ds-default, --select-ds-default, --recover-ds-default, --rollback-ds-default.
+ Use --include-stopped-inheritors only with an explicit default operation or --install-only.
+ Eligible stopped leases follow the selected or restored default without starting.
+@@ -35,14 +34,14 @@
+ HELP
+  exit 0
+ fi
+-entry_relative=addons/rootfs-graphics/mesa-yuv/defaults/entry.sh
+-entry_sha='563fe0953e0ec983a1588c2ac7f798ae709d5a0c3a12b675a5b2278639169e54'
++entry_relative=addons/rootfs-graphics/cpu-vulkan-ds/entry.sh
++entry_sha='bc43a1fbe6142c2997f0a1c766a7215bd6332b5e6a080f209c9ba1c7fa95e916'
+ entry_root=
+ if [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]:-} ]]; then
+  entry_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ fi
+-if [[ -n $entry_root && -f "$entry_root/xenoid-mesa-yuv-install.sh" ]]; then
+- entry_relative=xenoid-mesa-yuv-install.sh
++if [[ -n $entry_root && -f "$entry_root/xenoid-cpu-vulkan-ds-install.sh" ]]; then
++ entry_relative=xenoid-cpu-vulkan-ds-install.sh
+ fi
+ if [[ -n $entry_root && -f "$entry_root/$entry_relative" && ! -L "$entry_root/$entry_relative" ]]; then
+  printf '%s  %s\n' "$entry_sha" "$entry_root/$entry_relative" | sha256sum --check --status
+@@ -50,7 +49,7 @@
+ fi
+ entry_stage=$(mktemp -d /tmp/xenoid-functional-entry.XXXXXXXX)
+ trap 'rm -rf -- "$entry_stage"' EXIT
+-curl -q --proto '=https' --proto-redir '=https' --max-filesize 1048576 --tlsv1.2 -fsSL --retry 3 'https://raw.githubusercontent.com/xdvpncom-source/xenoid-arm64-manager/main/addons/rootfs-graphics/mesa-yuv/defaults/entry.sh' -o "$entry_stage/install.sh"
++curl -q --proto '=https' --proto-redir '=https' --max-filesize 524288 --tlsv1.2 -fsSL --retry 3 'https://github.com/xdvpncom-source/xenoid-arm64-manager/releases/download/rootfs-graphics-cpu-vulkan-ds/xenoid-cpu-vulkan-ds-install.sh' -o "$entry_stage/install.sh"
+ printf '%s  %s\n' "$entry_sha" "$entry_stage/install.sh" | sha256sum --check --status
+ bash "$entry_stage/install.sh" "$@"
+ exit $?
+@@ -68,7 +67,7 @@
+ proxy_routing_patch_sha256=8bcebe3579457fb41637200710e73526aced59031bf0f5ef892c946f2236bc98
+ proxy_cleanup_patch_sha256=aefaabfef44122d850a4e273871835f52b5385fcb59a3827e28e8c86b7306aea
+ host_vm_patch_sha256=5671789f1561944b2952eadf132f006d18780f22ed89b2b51f15fd56db499556
+-qa_manifest_sha256=ed6c7dc4299dcf99d2111a59868d7181173efe23a4faa59bdc129d2e99810bd7
++qa_manifest_sha256=63456918a9bacef14bf7ad255023271280bbd19f64343609043259af6df3f40d
+ qa_installer_sha256=05bb18f233c17db6286d64707419bc90ebbc29cee3248beb91523019698784a9
+ proxy_upgrader_sha256=9994aab4e2aa074a35aac44c2a3da9e11d9aa320d89aba8c4fcace6639a3c444
+ native_manifest_sha256=571a5752a522b646f78e09b8ddd07969da2094277441f57d27f8f380578793a0
+--- a/qa/qa_input_ready.py
++++ b/qa/qa_input_ready.py
+@@ -58,9 +58,7 @@
+     """Read status, service/socket ownership and kernel axes without events.
+
+     A deterministic private alias can supply the SAME node after interrupted
+-    public unlink/link. Use the same system binary as the running service for
+-    status and its digest. The separately staged helper can be a different
+-    build. No file is written by this probe.
++    public unlink/link. No file is written by this probe.
+     """
+     return _command(r'''set -eu
+ f(){ printf '{"ok":false,"code":"native_input_binding_invalid"}\n'; exit 2; }
+@@ -73,9 +71,7 @@
+ [ "$(readlink /proc/$p/exe)" = /system/bin/xenoid-input ]||f
+ [ "$(awk '/^Uid:/{print $2":"$3":"$4":"$5}' /proc/$p/status)" = 0:0:0:0 ]||f
+ [ "$(tr '\000' ' ' </proc/$p/cmdline)" = '/system/bin/xenoid-input serve ' ]||f
+-server=$(h /proc/$p/exe); client=$(h /system/bin/xenoid-input)
+-[ -n "$server" ]&&[ "$server" = "$client" ]||f
+-s=$(/system/bin/xenoid-input status)||f
++s=$(/data/local/tmp/xenoid-input status)||f
+ n=$(printf '%s' "$s"|sed -n 's/.*"eventNode":"\(\/dev\/input\/event[0-9][0-9]*\)".*/\1/p'); [ -n "$n" ]||f
+ a=/dev/input/.xenoid-reannounce-$p-$t-${n##*/}
+ u=''; k=''; si=$(awk '$8=="/dev/socket/.inputd"{print $7}' /proc/net/unix)
+@@ -87,7 +83,7 @@
+ [ -c "$v" ]&&[ ! -L "$v" ]||f
+ m=$(stat -c '%d:%i:%f:%t:%T:%u:%g:%a' "$v")
+ x=/sys/class/input/${n##*/}/device
+-printf 'STATUS\t%s\nPID\t%s\nSTART\t%s\nNODE\t%s\nALIAS\t%s\nUINPUT_FD\t%s\nSOCKET_FD\t%s\nSOCKET_INODE\t%s\nMETA\t%s\nPROFILE_SHA\t%s\nSERVER_SHA\t%s\nCLIENT_SHA\t%s\nSYSFS_NAME\t' "$s" "$p" "$t" "$n" "$a" "$u" "$k" "$si" "$m" "$(h /data/local/tmp/xenoid-profile/effective.json)" "$server" "$client"
++printf 'STATUS\t%s\nPID\t%s\nSTART\t%s\nNODE\t%s\nALIAS\t%s\nUINPUT_FD\t%s\nSOCKET_FD\t%s\nSOCKET_INODE\t%s\nMETA\t%s\nPROFILE_SHA\t%s\nSERVER_SHA\t%s\nCLIENT_SHA\t%s\nSYSFS_NAME\t' "$s" "$p" "$t" "$n" "$a" "$u" "$k" "$si" "$m" "$(h /data/local/tmp/xenoid-profile/effective.json)" "$(h /proc/$p/exe)" "$(h /data/local/tmp/xenoid-input)"
+ base64 "$x/name"|tr -d '\n'; printf '\nSYSFS_DEV\t'; cat "/sys/class/input/${n##*/}/dev"; printf 'PROPERTIES\t'; cat "$x/properties"; printf 'GETEVENT\t'; getevent -lp "$v"|sed '/^add device [0-9][0-9]*: /d;s/value [-0-9][0-9]*/value 0/g'|base64|tr -d '\n'; printf '\n'
+ ''')
+
+@@ -219,11 +215,11 @@
+ ck(){
+ [ "$(getprop init.svc.xenoid-input)" = running ]&&[ "$(getprop init.svc_debug_pid.xenoid-input)" = "$p" ]||f
+ [ "$(cat /proc/$p/comm)" = xenoid-input ]&&[ "$(awk '{print $4":"$22}' /proc/$p/stat)" = "1:$t" ]||f
+-[ "$(readlink /proc/$p/exe)" = /system/bin/xenoid-input ]&&[ "$(h /proc/$p/exe)" = "$bh" ]&&[ "$(h /system/bin/xenoid-input)" = "$bh" ]||f
++[ "$(readlink /proc/$p/exe)" = /system/bin/xenoid-input ]&&[ "$(h /proc/$p/exe)" = "$bh" ]&&[ "$(h /data/local/tmp/xenoid-input)" = "$bh" ]||f
+ [ "$(readlink /proc/$p/fd/$u)" = /dev/uinput ]&&[ "$(readlink /proc/$p/fd/$k)" = "socket:[$si]" ]||f
+ [ "$(awk '$8=="/dev/socket/.inputd"{print $7}' /proc/net/unix)" = "$si" ]||f
+ [ "$(h /data/local/tmp/xenoid-profile/effective.json)" = "$ph" ]||f
+-s=$(/system/bin/xenoid-input status)||f; [ "$(printf '%s' "$s"|sha256sum|cut -d' ' -f1)" = "$sh" ]||f
++s=$(/data/local/tmp/xenoid-input status)||f; [ "$(printf '%s' "$s"|sha256sum|cut -d' ' -f1)" = "$sh" ]||f
+ }
+ ck
+ if [ ! -e "$a" ]; then mkdir -m 700 "$a"||f; fi
+--- a/qa/qa_resource_runtime.py
++++ b/qa/qa_resource_runtime.py
+@@ -523,79 +523,6 @@
+     return result
+
+
+-# Match each tested graphics receipt to its own fixed guest driver checks.
+-# This is a process-start option. Do not restart Android or any application.
+-DS_PATCH = "e632a40436a8acba256e2e5e6c3fc35ababd59487cfe3894f5352f72a6434adf"
+-DS_SELECTION = "a0821eb87cea543f7c9b8408f3cd940a2e8d1671a2fe52d92273b9088aa3882c"
+-YUV_PATCH = "0c11ccec3a61b932e47f111cd2ec7f7e93010a82524f9d507e577169066f88a2"
+-YUV_SELECTION = "072829c9ffa10ef96f6db026ec3aa8b3b26d604f06f6dbd7217b915d3b3d01ef"
+-_SAMPLING_PREFLIGHT = r"""
+-set -eu
+-skip() { echo "$1"; exit 0; }
+-check_driver() {
+-    digest=$(sha256sum "$1")
+-    [ "$digest" = "$2  $1" ] || skip other_driver
+-}
+-boot=$(getprop sys.boot_completed)
+-[ "$boot" = 1 ] || skip boot_pending
+-egl=$(getprop ro.hardware.egl)
+-vk=$(getprop ro.hardware.vulkan)
+-[ "$egl" = mesa ] && [ "$vk" = lvp ] || skip other_driver
+-key=debug.mesa.gallivm.perf
+-wanted=no_aos_sampling
+-for prop in debug.hwui.renderer debug.mesa.lp.num.threads vendor.mesa.lp.num.threads mesa.lp.num.threads \
+-            vendor.mesa.gallivm.perf mesa.gallivm.perf; do
+-    value=$(getprop "$prop")
+-    [ -z "$value" ] || skip custom
+-done
+-current=$(getprop "$key")
+-[ "$current" != "$wanted" ] || skip present
+-[ -z "$current" ] || skip custom
+-"""
+-_SAMPLING_APPLY = r"""
+-current=$(getprop "$key")
+-[ -z "$current" ] || skip custom
+-setprop "$key" "$wanted"
+-actual=$(getprop "$key")
+-[ "$actual" = "$wanted" ] || exit 1
+-echo applied
+-"""
+-_DS_SAMPLING = _SAMPLING_PREFLIGHT + """
+-check_driver /vendor/lib64/libgallium_dri.so 0691564be7dc6eba340602873fd26b2f9e3f1c51d33adf69196342d05f090941
+-check_driver /vendor/lib64/hw/vulkan.lvp.so dba72650e7a9b0f6e5b1ae5a1f1f0d8a2094b9a1d56624d3d325297e0456a596
+-""" + _SAMPLING_APPLY
+-_YUV_SAMPLING = _SAMPLING_PREFLIGHT + """
+-check_driver /vendor/lib64/egl/libEGL_mesa.so 6390727db5a8272309c6d55f1df30231ae16d50aec1b0c6b77d0302bf806da97
+-check_driver /vendor/lib64/hw/vulkan.lvp.so 391e519473e14f2778e147ab3e1a1da0360c83f5663e249b24e939268a9afb97
+-check_driver /vendor/lib64/libgallium_dri.so d71b5c7d7ec4dac7eafd233fe8b08a76c45b7b4c38495513a7d77d907a96325b
+-""" + _SAMPLING_APPLY
+-
+-
+-def ensure_ds_sampling(broker, manager, owned, *, deadline):
+-    """Select the general sampler under the existing native instance lock."""
+-    cid = owned.get("Id")
+-    if (not isinstance(cid, str) or not re.fullmatch(r"[a-f0-9]{64}", cid)
+-            or cid != broker.container_id or (owned.get("State") or {}).get("Running") is not True
+-            or (owned.get("HostConfig") or {}).get("NanoCpus") != 1_000_000_000):
+-        raise ValueError("ds_sampling_owner_or_quota_changed")
+-    path = manager.context.state_root / "graphics-patch" / "graphics-patch.json"
+-    patch = _private_json(path, maximum=128 * 1024) or {}
+-    # A receipt has one binding. Reject mixed fields even if one digest matches.
+-    binding = {key: patch[key] for key in ("selectionManifestSha256", "versionedManifestSha256") if key in patch}
+-    if patch.get("patchId") == DS_PATCH and binding == {"selectionManifestSha256": DS_SELECTION}:
+-        script = _DS_SAMPLING
+-    elif patch.get("patchId") == YUV_PATCH and binding in (
+-            {"selectionManifestSha256": YUV_SELECTION}, {"versionedManifestSha256": YUV_SELECTION}):
+-        script = _YUV_SAMPLING
+-    else:
+-        return {"changed": False, "skipped": "other_graphics"}
+-    result = broker.native_display_exec(manager, ["sh", "-c", script], deadline=deadline, check=True)
+-    state = result.stdout.decode("ascii").strip()
+-    if state not in {"other_driver", "boot_pending", "custom", "present", "applied"}:
+-        raise ValueError("ds_sampling_unconfirmed")
+-    return {"changed": state == "applied", "state": state}
+-
+-
+ def reconcile_owned(name, config, manager, *, force=False, broker=None):
+     # A lifecycle operation may have run while waiting for the native lock.
+     # Refresh all binding/marker information before any resource mutation.
+@@ -670,10 +597,6 @@
+         # official owner context before comparing IDs or reading Android.
+         with broker.owned_manager() as active:
+             result = ensure_runtime(broker, active, deadline=deadline)
+-            if (force and native and result.get("ok") is True
+-                    and result.get("configured_pacing_verified") is True
+-                    and result.get("container_id") == owned["Id"]):
+-                result["ds_sampling"] = ensure_ds_sampling(broker, active, owned, deadline=deadline)
+         metrics = {"changed": False, "preserved": True, "native": True}
+     else:
+         result = broker.set_frame_rate(config["fps"], timeout=config["timeout"])
+--- a/qa/qa_ui_preferences.py
++++ b/qa/qa_ui_preferences.py
+@@ -443,22 +443,9 @@
+     return _publish_once(path, value, lambda saved: _validate_baseline(saved, binding))
+
+
+-def _baseline_binding_matches(saved, binding, *, exact=False):
+-    """Instance baselines outlive containers. Live operations still use _binding."""
+-    if not isinstance(saved, dict):
+-        return False
+-    container_id = saved.get("container_id")
+-    if not isinstance(container_id, str) or not _CID.fullmatch(container_id):
+-        return False
+-    # Keep every other field (including resource_tag) pinned. An explicitly
+-    # supplied restore file must belong to this exact runtime.
+-    return saved == (binding if exact else {**binding, "container_id": container_id})
+-
+-
+-def _validate_baseline(value, binding, *, exact=False):
++def _validate_baseline(value, binding):
+     if (not isinstance(value, dict) or value.get("schema") != BASELINE_SCHEMA
+-            or not _baseline_binding_matches(value.get("binding"), binding, exact=exact)
+-            or _digest(value.get("snapshot")) != value.get("snapshot_sha256")):
++            or value.get("binding") != binding or _digest(value.get("snapshot")) != value.get("snapshot_sha256")):
+         raise PreferencesPending("ui_preferences_baseline_binding_or_digest_changed")
+     return _snapshot(value["snapshot"])
+
+@@ -466,9 +453,9 @@
+ def _validate_native_baseline(value, binding):
+     country = value.get("country") if isinstance(value, dict) else None
+     if (not isinstance(value, dict) or value.get("schema") != NATIVE_BASELINE_SCHEMA
+-            or not _baseline_binding_matches(value.get("binding"), binding) or not isinstance(country, str)
++            or value.get("binding") != binding or not isinstance(country, str)
+             or not re.fullmatch(r"[A-Z]{2}", country)
+-            or value.get("country_sha256") != _digest({"binding": value["binding"], "country": country})):
++            or value.get("country_sha256") != _digest({"binding": binding, "country": country})):
+         raise PreferencesPending("ui_preferences_native_baseline_binding_or_digest_changed")
+     return country
+
+@@ -665,7 +652,7 @@
+     """
+     binding = _binding(broker, manager, binding)
+     path = Path(baseline_path) if baseline_path is not None else Path(state_dir) / (binding["instance_id"] + ".baseline.json")
+-    snapshot = _validate_baseline(_read(path), binding, exact=baseline_path is not None)
++    snapshot = _validate_baseline(_read(path), binding)
+     _binding(broker, manager, binding)
+     _helper(broker, manager, "restore", snapshot, deadline)
+     actual = _helper(broker, manager, "read", None, deadline)
+--- a/qa/qa_ui_reader.py
++++ b/qa/qa_ui_reader.py
+@@ -6,7 +6,6 @@
+ fresh cache-bypassing connection in that same serialized JVM.
+ """
+ import base64
+-import errno
+ import gzip
+ import hashlib
+ import json
+@@ -26,40 +25,12 @@
+ MAGIC = 0x58554931
+ MAX_XML = 8 * 1024 * 1024
+ MAX_NAVIGATION = 16 * 1024
+-# StockUiServer.waitForBridge requests a 250 ms quiet interval. Leave the
+-# synchronized pipe alone if even this interval no longer fits the offer.
+-NAVIGATION_IDLE_SECONDS = .250
+-# A late reply can only be drained and discarded. This never extends the
+-# broker's input deadline, and an incomplete frame still retires the pipe.
+-NAVIGATION_DRAIN_SECONDS = 2.0
+-# One guest command per verification. Never interpolate caller data into it.
+-_EPOCH_COMMAND = r"""set -eu
+-pid=$(pidof system_server)
+-case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
+-before=$(cat "/proc/$pid/stat")
+-boot=$(cat /proc/sys/kernel/random/boot_id)
+-after=$(cat "/proc/$pid/stat")
+-[ "$(pidof system_server)" = "$pid" ] || exit 1
+-printf '%s\n' "$pid" "$before" "$boot" "$after"
+-"""
+ MAIN_CLASS = "org.xenoid.qa.StockUiServer"
+ JAR_SHA256 = 'a16ec9acfc003aad1f5fa4d5103dc7932aec5cc48ef3231c5337444328bac2ca'
+ JAR_GZIP_BASE64 = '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'
+
+ class UiReaderError(RuntimeError):
+     pass
+-
+-
+-class EpochTimeout(UiReaderError):
+-    """The probe exhausted its budget. Keep the existing public error code."""
+-
+-
+-class _NavigationNotStarted(TimeoutError):
+-    """The offer ran short before sending any bytes to the reader."""
+-
+-
+-class _NavigationDiscarded(TimeoutError):
+-    """The reader is synchronized but its proof expired before use."""
+
+
+ class DumpFailed(UiReaderError):
+@@ -98,30 +69,13 @@
+             'nspid': int(re.search(r'^NSpid:\s+(.+)$', status, re.M)[1].split()[-1])}
+
+
+-def _process_snapshot(pid, *, cleanup):
+-    """A failed procfs read is not proof that the original PID has exited."""
+-    for attempt in range(2):
+-        try:
+-            return proc_record(pid)
+-        except (FileNotFoundError, ProcessLookupError):
+-            return None
+-        except (OSError, ValueError, TypeError, IndexError, AttributeError) as error:
+-            # Only repeat a transient observation during fenced cleanup.
+-            # Repeat the complete sample, never a partial identity or signal.
+-            if (cleanup and not attempt and isinstance(error, OSError)
+-                    and error.errno in (errno.EINTR, errno.EAGAIN, errno.ESTALE, errno.EIO)):
+-                continue
+-            raise UiReaderError('ui_reader_process_unverified') from error
+-
+-
+ class PipeProcess:
+     """Framing/timeout/serialization; the owner supplies a fenced remote cleanup."""
+-    def __init__(self, argv, deadline, stopping, cleanup, prepare_cleanup=None, *, navigation_idle_seconds=0):
++    def __init__(self, argv, deadline, stopping, cleanup, prepare_cleanup=None):
+         if stopping.is_set():
+             raise UiReaderError('ui_reader_stopping')
+         self.stopping, self.cleanup = stopping, cleanup
+         self.prepare_cleanup = prepare_cleanup
+-        self.navigation_idle_seconds = navigation_idle_seconds
+         self.lock = threading.Lock()
+         self.closed, self.sequence, self.identity = False, 0, None
+         self.cleanup_pending = False
+@@ -189,31 +143,20 @@
+         with self.lock:
+             if self.closed:
+                 raise UiReaderError('ui_reader_closed')
+-            # Check under serialization, after the caller's ownership checks
+-            # and before allocating a sequence or writing part of a frame.
+-            if (flags == 4 and self.navigation_idle_seconds and deadline is not None
+-                    and deadline - time.monotonic() < self.navigation_idle_seconds):
+-                if self.stopping.is_set():
+-                    raise UiReaderError('ui_reader_stopping')
+-                raise _NavigationNotStarted('ui_reader_timeout')
+             self.sequence += 1
+             try:
+                 remaining(deadline)
+                 self.process.stdin.write(struct.pack('>IIB', MAGIC, self.sequence, flags) + payload)
+                 self.process.stdin.flush()
+-                drain = flags == 4 and self.navigation_idle_seconds and deadline is not None
+-                read_deadline = deadline + NAVIGATION_DRAIN_SECONDS if drain else deadline
+-                sequence, status, data = self._reply(read_deadline, maximum=maximum)
++                sequence, status, data = self._reply(deadline, maximum=maximum)
+                 if sequence != self.sequence:
+                     raise UiReaderError('ui_reader_sequence_mismatch')
+-                if drain and status in (0, 1) and time.monotonic() >= deadline:
+-                    raise _NavigationDiscarded('ui_reader_timeout')
+                 if status == 1:
+                     raise DumpFailed(data.decode('ascii'))
+                 if status != 0:
+                     raise UiReaderError('ui_reader_protocol_rejected')
+                 return data
+-            except (DumpFailed, _NavigationDiscarded):
++            except DumpFailed:
+                 raise
+             except BaseException as error:
+                 try:
+@@ -284,7 +227,6 @@
+         self.private = '/data/local/tmp/xenoid-ui-reader-' + os.urandom(16).hex()
+         self.claim = os.urandom(16).hex()
+         self.directory = self.binding = self.root = self.pidns = None
+-        self._proc_mount = None
+         self.launch_body = self.host_helper = None
+         self.closed = self.started = False
+         if not defer_start:
+@@ -332,11 +274,9 @@
+                 (shlex.join(['nice', '-n', str(priority)])+' ' if priority is not None else '')+
+                 shlex.join(['app_process', '/system/bin', MAIN_CLASS, self.private]))
+             self.pipe = PipeProcess(self._argv(shlex.join(['sh','-c',self.launch_body])),
+-                                    deadline, stopping, self._terminate, self._capture_cleanup,
+-                                    navigation_idle_seconds=NAVIGATION_IDLE_SECONDS)
++                                    deadline, stopping, self._terminate, self._capture_cleanup)
+             self._helper(self.pipe.identity, required=True)
+             self._verify()
+-            self._qualify_proc_mount()
+             self.started = True
+         except BaseException:
+             self.close(force=True)
+@@ -382,176 +322,20 @@
+                 return outside+value-inside
+         raise UiReaderError('ui_reader_user_namespace_mapping_missing')
+
+-    def _runtime_binding(self, deadline):
+-        budget = remaining(deadline)
++    def _binding(self, *, include_epoch=True):
++        budget = remaining(self.deadline) if include_epoch else None
+         owned, _ = self.manager._owned_container_record(timeout=5 if budget is None else min(5,budget))
+         if not owned or owned.get('Id') != self.container_id or not owned.get('State', {}).get('Running'):
+             raise UiReaderError('ui_reader_runtime_changed')
+         pid = owned['State']['Pid']
++        if include_epoch and self.stopping.is_set():
++            raise UiReaderError('ui_reader_stopping')
++        probe_deadline = time.monotonic()+2
++        if self.deadline is not None:
++            probe_deadline = min(probe_deadline,self.deadline)
+         return {'pid':pid, 'pid_start':proc_record(pid)['starttime'], 'image':owned.get('Image'),
++                'epoch':self.manager._userspace_runtime_epoch(deadline=probe_deadline) if include_epoch else None,
+                 'instance':self.manager.context.instance_id, 'tag':self.manager.context.resource_tag}
+-
+-    def _qualify_proc_mount(self):
+-        """Enable local observations only on a matching native procfs mount."""
+-        try:
+-            path = self.root / 'proc'
+-            info = path.lstat()
+-            if not stat.S_ISDIR(info.st_mode) or info.st_ino != 1:
+-                return
+-            device = f'{os.major(info.st_dev)}:{os.minor(info.st_dev)}'
+-            entries = (self.root.parent / 'mountinfo').read_text().splitlines()
+-            mounts = [line for line in entries if line.split()[4:5] == ['/proc']]
+-            if (len(mounts) != 1 or mounts[0].split()[2:5] != [device, '/', '/proc']
+-                    or not mounts[0].partition(' - ')[2].startswith('proc ')):
+-                return
+-            # Select the transport once. Never switch on failure during an
+-            # observation or navigation, or retain a system_server sample.
+-            mount = info.st_dev, info.st_ino
+-            sample = self._proc_epoch(mount, self.deadline)
+-        except (OSError, ValueError):
+-            return  # The host does not expose a compatible procfs view.
+-        if sample is not None:
+-            if sample != self.binding['epoch']:
+-                raise UiReaderError('ui_reader_runtime_changed')
+-            self._proc_mount = mount
+-
+-    def _proc_epoch(self, mount, deadline):
+-        """Sample the owned guest directly, without starting another Docker CLI."""
+-        def check_time():
+-            if self.stopping.is_set():
+-                raise UiReaderError('ui_reader_stopping')
+-            if deadline is not None and time.monotonic() >= deadline:
+-                raise EpochTimeout('ui_reader_epoch_unreadable')
+-
+-        check_time()
+-        directory = os.open(self.root / 'proc', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+-        try:
+-            info = os.fstat(directory)
+-            if (info.st_dev, info.st_ino) != mount:
+-                raise UiReaderError('ui_reader_runtime_changed')
+-
+-            def read(name, limit, *, boot=False):
+-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+-                try:
+-                    meta = os.fstat(fd)
+-                    # The guest boot ID may itself be a bind mount.
+-                    if not stat.S_ISREG(meta.st_mode) or (not boot and meta.st_dev != mount[0]):
+-                        raise UiReaderError('ui_reader_epoch_unreadable')
+-                    data = os.read(fd, limit + 1)
+-                    if len(data) > limit:
+-                        raise UiReaderError('ui_reader_epoch_unreadable')
+-                    return data
+-                finally:
+-                    os.close(fd)
+-
+-            def server():
+-                found = []
+-                for entry in os.listdir(directory):
+-                    if not entry.isdigit():
+-                        continue
+-                    check_time()
+-                    try:
+-                        if read(entry + '/comm', 64) == b'system_server\n':
+-                            found.append(entry)
+-                    except (FileNotFoundError, ProcessLookupError):
+-                        continue  # An unrelated process exited during enumeration.
+-                if len(found) != 1:
+-                    return None
+-                pid = found[0]
+-                if (os.readlink(pid + '/ns/pid', dir_fd=directory) != self.pidns
+-                        or read(pid + '/cmdline', 4096).split(b'\0', 1)[0] != b'system_server'):
+-                    return None
+-                return pid
+-
+-            def check_init():
+-                if (os.readlink('1/ns/pid', dir_fd=directory) != self.pidns
+-                        or self.manager._proc_start_time(read('1/stat', 4096).decode('ascii')) != self.binding['pid_start']):
+-                    raise UiReaderError('ui_reader_runtime_changed')
+-
+-            check_init()
+-            pid = server()
+-            if not pid:
+-                return None
+-            before = read(pid + '/stat', 4096).decode('ascii')
+-            boot = read('sys/kernel/random/boot_id', 128, boot=True).decode('ascii').strip()
+-            after = read(pid + '/stat', 4096).decode('ascii')
+-            if server() != pid:
+-                return None
+-            check_init()
+-            check_time()
+-            return self._epoch_digest(pid, before, boot, after)
+-        finally:
+-            os.close(directory)
+-
+-    def _batch_epoch(self, deadline):
+-        if getattr(self, '_proc_mount', None) is not None:
+-            try:
+-                return self._proc_epoch(self._proc_mount, deadline)
+-            except (OSError, ValueError) as error:
+-                raise UiReaderError('ui_reader_epoch_unreadable') from error
+-        # Match RuntimeManager._userspace_runtime_epoch's v1 material, using
+-        # the container ID just verified under the existing instance lock.
+-        limit = 2 * 4096 + 256 + 128 + 4  # two stat records, PID, boot ID and line breaks
+-        output = self.manager._rootd_output(['sh', '-c', _EPOCH_COMMAND], limit=limit, deadline=deadline)
+-        lines = output.splitlines() if isinstance(output, str) else []
+-        if len(lines) != 4:
+-            return None
+-        return self._epoch_digest(*lines)
+-
+-    def _epoch_digest(self, pid, before, boot_id, after):
+-        if (not re.fullmatch(r'[0-9a-f]{64}', self.container_id)
+-                or not re.fullmatch(r'[1-9][0-9]{0,9}', pid)
+-                or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', boot_id)
+-                or any(not row.startswith(pid + ' (') or len(row.encode()) > 4096 for row in (before, after))):
+-            return None
+-        start = self.manager._proc_start_time(before)
+-        if type(start) is not int or start <= 0 or self.manager._proc_start_time(after) != start:
+-            return None
+-        material = f'dev.xenoid.userspace-runtime/v1\n{self.container_id}\n{pid}\n{start}\n{boot_id}\n'
+-        return hashlib.sha256(material.encode('ascii')).hexdigest()
+-
+-    def _binding(self, *, include_epoch=True):
+-        runtime = self._runtime_binding(self.deadline if include_epoch else None)
+-        if not include_epoch:
+-            return dict(runtime, epoch=None)
+-        if getattr(self, '_proc_mount', None) is not None and any(
+-                self.binding[key] != value for key, value in runtime.items()):
+-            raise UiReaderError('ui_reader_runtime_changed')
+-        # Anchor the reader with the native implementation before using the
+-        # batch equivalent. Never fall back after an inconclusive batch.
+-        anchor = (getattr(self, 'binding', None) or {}).get('epoch')
+-        batch = (isinstance(anchor, str) and re.fullmatch(r'[0-9a-f]{64}', anchor)
+-                 and callable(getattr(self.manager, '_rootd_output', None))
+-                 and callable(getattr(self.manager, '_proc_start_time', None)))
+-        # Native epoch proof performs several sequential container calls. Only
+-        # retry a spent two-second probe, never a fast invalid result or UI I/O.
+-        # After a slow success, avoid repeating a predictably short probe on
+-        # every verification. Remember timing alone, never reuse epoch evidence.
+-        started = time.monotonic()
+-        cutoffs = (5,) if batch or getattr(self, '_slow_epoch_probe', False) else (2, 7)
+-        limit = started + cutoffs[-1]
+-        if self.deadline is not None:
+-            limit = min(limit, self.deadline)
+-        for cutoff in cutoffs:
+-            probe_deadline = min(started + cutoff, limit)
+-            if self.stopping.is_set():
+-                raise UiReaderError('ui_reader_stopping')
+-            if time.monotonic() >= probe_deadline:
+-                break
+-            epoch = (self._batch_epoch(probe_deadline) if batch else
+-                     self.manager._userspace_runtime_epoch(deadline=probe_deadline))
+-            if self.stopping.is_set():
+-                raise UiReaderError('ui_reader_stopping')
+-            now = time.monotonic()
+-            if now >= limit:
+-                break
+-            if epoch:
+-                self._slow_epoch_probe = now - started >= 2
+-            if epoch or now < probe_deadline:
+-                return dict(runtime, epoch=epoch)
+-            if self._runtime_binding(limit) != runtime:
+-                raise UiReaderError('ui_reader_runtime_changed')
+-        raise EpochTimeout('ui_reader_epoch_unreadable')
+
+     def _verify(self, *, cleanup=False):
+         if not cleanup and self.stopping.is_set():
+@@ -584,23 +368,6 @@
+         return identity is None or (record['nspid']==identity['pid'] and
+                     record['starttime']==identity['starttime'] and identity['uid']==self.guest_uid)
+
+-    def _guest_processes(self, *, cleanup):
+-        # Exclude foreign Linux PID namespace links only. Other identifiers
+-        # still require the complete process-record comparison below.
+-        linux_namespace = re.fullmatch(r'pid:\[[0-9]+\]', self.pidns)
+-        for path in Path('/proc').iterdir():
+-            if not path.name.isdigit():
+-                continue
+-            if linux_namespace:
+-                try:
+-                    if os.readlink(str(path / 'ns/pid')) != self.pidns:
+-                        continue
+-                except OSError:
+-                    pass  # An inconclusive filter cannot establish absence.
+-            record = _process_snapshot(int(path.name), cleanup=cleanup)
+-            if record is not None and record['pidns'] == self.pidns:
+-                yield record
+-
+     def _helper(self, identity=None, *, required=False):
+         if identity is None and self.directory is not None:
+             record_path = self.directory/'process'
+@@ -613,12 +380,17 @@
+                 if len(values) != 2 or not all(v.isdigit() and int(v)>0 for v in values):
+                     raise UiReaderError('ui_reader_pid_record_invalid')
+                 identity = {'pid':int(values[0]), 'starttime':int(values[1]), 'uid':self.guest_uid}
+-        if self.host_helper:
+-            # Never filter out or silently skip a previously verified helper.
+-            candidates = (_process_snapshot(self.host_helper, cleanup=not required),)
+-        else:
+-            candidates = self._guest_processes(cleanup=not required)
+-        found = [record for record in candidates if record is not None and self._matches(record, identity)]
++        candidates = [self.host_helper] if self.host_helper else []
++        if not candidates:
++            for path in Path('/proc').iterdir():
++                if path.name.isdigit():candidates.append(int(path.name))
++        found = []
++        for pid in candidates:
++            try:
++                record = proc_record(pid)
++                if self._matches(record, identity):found.append(record)
++            except (OSError, ValueError, TypeError, AttributeError):
++                continue
+         if len(found) > 1:
+             raise UiReaderError('ui_reader_process_ambiguous')
+         if found:
+@@ -667,7 +439,16 @@
+                     os.kill(current['pid'],signal.SIGCONT)
+                     raise UiReaderError('ui_reader_freeze_unconfirmed')
+                 time.sleep(.01)
+-        processes = {record['pid']: record for record in self._guest_processes(cleanup=True)}
++        processes = {}
++        for path in Path('/proc').iterdir():
++            if not path.name.isdigit():
++                continue
++            try:
++                record = proc_record(int(path.name))
++                if record['pidns'] == self.pidns:
++                    processes[record['pid']] = record
++            except (OSError, ValueError, TypeError, AttributeError):
++                continue
+         for pid, record in processes.items():
+             if not record['cmdline'] or not Path(os.fsdecode(record['cmdline'][0])).name.startswith('dex2oat'):
+                 continue
+@@ -679,8 +460,9 @@
+                 self.cleanup_targets[pid] = dict(record, kind='compiler')
+
+     def _live_cleanup_target(self, expected):
+-        current = _process_snapshot(expected['pid'], cleanup=True)
+-        if current is None:
++        try:
++            current = proc_record(expected['pid'])
++        except (OSError, ValueError, TypeError, AttributeError):
+             return None
+         if current['starttime'] != expected['starttime']:
+             return None  # The original process is gone; never signal its reused PID.
+@@ -762,9 +544,7 @@
+             self._helper(self.pipe.identity, required=True)
+             remaining(deadline)
+             return result
+-        except (DumpFailed, _NavigationNotStarted, _NavigationDiscarded):
+-            # No proof leaves this method. The next request must first pass
+-            # the full runtime, epoch and process ownership checks again.
++        except DumpFailed:
+             raise
+         except BaseException as error:
+             try:

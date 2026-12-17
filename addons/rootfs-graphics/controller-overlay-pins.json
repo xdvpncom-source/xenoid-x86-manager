@@ -1,0 +1,28 @@
+{
+  "archiveSha256": "613ba31d4c8015cb2af9e8ddaaa2902c448bd5d15dee9501a5f612e924b0cd98",
+  "baseRelease": "v0.1.54",
+  "releaseLatest": false,
+  "releaseTag": "rootfs-graphics-addon-v2",
+  "runtimeMigrationQualified": true,
+  "runtimeMigrationScope": {
+    "businessWorkflowSuccessClaimed": false,
+    "controllerActivationObserved": true,
+    "controllerSourceSha256": "a386a3f57359b60e0a123de0d134f519b5afafa1fb4cb8bc2dea657132feae8d",
+    "inactiveEightPreserved": true,
+    "maintenanceTailSha256": "a49aace7d94a5af1711b39de7ce8f583ac3bc52b56a9b77cd6a10b1cc9e2f2ba",
+    "officialOwnerCount": 4,
+    "officialRestartAtAllFourBoundaries": true,
+    "ordinaryPostresumeControllerReadbackAdmitted": true,
+    "postresumeHostCount": 22,
+    "restoredServiceOrAcknowledgedFiniteCount": 62,
+    "universalMigrationCompatibilityClaimed": false
+  },
+  "schema": "dev.xenoid.public-controller-overlay-pins/v2",
+  "sdkManifestSha256": "7e99e630fb159c9aa80547a0c102022ddd8c1e80dfdd084d7c30cb16be161bed",
+  "sourceSha256": {
+    "controller-maintenance-installer.py": "c5f3b73c345a6850b9735741382149d62914952318c214c93b784f63c91e6b46",
+    "controller-maintenance-program.py": "a24f20f790aa621eb0f2594b2aae393c68978d29a2b1b2c0919cb2626d8875bf",
+    "controller-program.py": "a386a3f57359b60e0a123de0d134f519b5afafa1fb4cb8bc2dea657132feae8d",
+    "controller-sdk-installer.py": "2c1dbb4d11dedcfdabdf413b301aedfadc30b96517ffbba1b9089d7e4e9c4ea6"
+  }
+}

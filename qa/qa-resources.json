@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "fps": 60,
+  "render_fps": 15,
+  "scale": null,
+  "min_side": 1080,
+  "dpi": 420,
+  "timeout": 0,
+  "memory_reserve_mib": 0
+}

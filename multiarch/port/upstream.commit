@@ -1,0 +1,6 @@
+tree 76cd44948d63fb5e35e70f5da2fdf59cd73809f1
+parent 4484480d82450e1da4fba534b2217298397f3aed
+author Umiade <61789956@qq.com> 1794666161 +0800
+committer Umiade <61789956@qq.com> 1794666161 +0800
+
+fix(automation): propagate task failures and prune redundant checks
