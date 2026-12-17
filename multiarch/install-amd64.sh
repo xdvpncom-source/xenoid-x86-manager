@@ -71,9 +71,36 @@ check_engine() {
 image_ready() {
     [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' "$image" 2>/dev/null) == "linux/amd64 ${image#*@}" ]]
 }
+binder_ready() {
+    [[ ! -L /dev/binderfs && -c /dev/binderfs/binder-control &&
+       ! -L /dev/binderfs/binder-control && $(findmnt -rn -M /dev/binderfs -o FSTYPE) == binder ]]
+}
+persist_binder() {
+    local name=dev-binderfs.mount unit=/etc/systemd/system/dev-binderfs.mount fragment
+    binder_ready || fail 'Expected binderfs and its control device at /dev/binderfs.'
+    fragment=$(systemctl show "$name" -p FragmentPath --value)
+    if [[ -n $fragment && $fragment != "$unit" ]]; then
+        # A vendor unit or an fstab entry already owns this mount.
+        echo "Retaining the existing Binder mount definition at $fragment."
+        return
+    fi
+    if [[ -e $unit || -L $unit ]]; then
+        [[ -f $unit && ! -L $unit ]] && cmp -s "$src/$name" "$unit" ||
+            fail "Existing $unit differs from the Xenoid mount. No changes were made to it."
+    else
+        systemd-analyze verify "$src/$name"
+        install -m 0644 "$src/$name" "$unit"
+    fi
+    if [[ $fragment != "$unit" || $(systemctl show "$name" -p NeedDaemonReload --value) == yes ]]; then
+        systemctl daemon-reload
+    fi
+    systemctl is-enabled --quiet "$name" || systemctl enable "$name"
+    systemctl is-active --quiet "$name" && binder_ready || fail 'Binder mount is unavailable.'
+}
 if (( check )); then
     [[ -f $prefix/port.json && ! -L $prefix && $(readlink "$launcher") == "$prefix/xenoid-fleet" ]] ||
         fail 'No matching Xenoid amd64 installation.'
+    binder_ready || fail 'Binder mount is unavailable.'
     check_engine
     image_ready || fail 'Pinned x86_64 base is unavailable.'
     devices=$("$launcher" list --json)
@@ -139,7 +166,7 @@ if [[ -e $prefix ]]; then
     # The installed tree also contains per-host build outputs and cache records.
     python3 -I -B - "$tmp/verified" "$prefix" <<'PY'
 from pathlib import Path
-import os, sys
+import os, stat, sys
 source, installed = map(Path, sys.argv[1:])
 for parent, dirs, names in os.walk(source):
     if ".git" in dirs:
@@ -149,6 +176,7 @@ for parent, dirs, names in os.walk(source):
         actual = installed / ref.relative_to(source)
         if (actual.resolve() != actual or not actual.is_file()
                 or actual.stat().st_uid or actual.stat().st_mode & 0o022
+                or stat.S_IMODE(actual.stat().st_mode) != stat.S_IMODE(ref.stat().st_mode)
                 or actual.read_bytes() != ref.read_bytes()):
             raise SystemExit(f"Changed managed file: {actual}")
 PY
@@ -160,10 +188,17 @@ kernel=$(uname -r)
 bpftool version >/dev/null 2>&1 || packages "linux-tools-$kernel"
 bpftool version >/dev/null
 [[ -r /sys/kernel/btf/vmlinux ]] || fail 'Kernel BTF is required by Xenoid.'
-modinfo binder_linux >/dev/null 2>&1 || packages "linux-modules-extra-$kernel"
+for module in binder_linux ip_tables ip6_tables; do
+    if ! modinfo "$module" >/dev/null 2>&1 && [[ ! -d /sys/module/$module ]]; then
+        packages "linux-modules-extra-$kernel"
+    fi
+done
 modprobe -a ip_tables ip6_tables
+[[ -r /proc/net/ip_tables_targets && -r /proc/net/ip6_tables_targets ]] ||
+    fail 'Xenoid requires IPv4 and IPv6 kernel netfilter tables.'
 printf '%s\n' ip_tables ip6_tables binder_linux | install -m 0644 /dev/stdin /etc/modules-load.d/xenoid-fleet.conf
 bash "$tmp/verified/upstream/scripts/setup-linux-binderfs.sh"
+persist_binder
 command -v docker >/dev/null || packages docker.io docker-buildx
 if ! docker buildx version >/dev/null 2>&1; then
     if dpkg-query -W docker-ce >/dev/null 2>&1; then packages docker-buildx-plugin; else packages docker-buildx; fi

@@ -53,7 +53,8 @@ Android NDK 27.2.12479018 root. Copy the original Android 13 amd64
 `/system/lib64/libcutils.so` into the build directory following the
 [NDK graphics instructions](../native-graphics/README.md). Its required
 SHA-256 is `12592627400c94af6d4b9443d6c40aab8bca7871db1ee20a7201913b3afc34e0`.
-Use new output directories for each run. Keep both the logs and workspace.
+Start each build in a new private directory using its real path. Keep the
+logs outside the workspace. Keep the original build inputs available.
 
 ```sh
 python -IB "$REPO/multiarch/mesa/build.py" --ndk "$ANDROID_NDK_HOME" \
@@ -63,6 +64,42 @@ python -IB "$REPO/multiarch/mesa/build.py" --ndk "$ANDROID_NDK_HOME" \
     --base v2.tar.gz --ds ds.tar.xz --llvm llvm.tar.xz --libcutils libcutils.so \
     --jobs 1 --out "$PWD/android-x86_64" > build.log 2>&1
 ```
+
+## Retry a failed compilation
+
+A caught compilation failure can leave a one-use checkpoint. Wait for the
+original process to exit and check the end of its log for
+`Retry this same build with --resume` followed by a SHA-256 digest.
+Set `CHECKPOINT` to that exact value from your own log and use the same
+workspace, account, checkout, virtual environment, toolchain and inputs.
+You can reduce `--jobs` if memory pressure caused the failure.
+
+```sh
+python -IB "$REPO/multiarch/mesa/build.py" --ndk "$ANDROID_NDK_HOME" \
+    --base v2.tar.gz --ds ds.tar.xz --llvm llvm.tar.xz --libcutils libcutils.so \
+    --jobs 1 --out "$PWD/android-x86_64" --resume "$CHECKPOINT" > retry.log 2>&1
+```
+
+The script locks the workspace and checks its owner, permissions and
+identity, original release hashes, tool fingerprints, generated shell
+recipes and the complete failed build tree, including CMake and Ninja
+state. It verifies the source tree produced by the original zero-fuzz
+patch and reruns the YUV host checks before restarting the build commands.
+CMake and Ninja decide which previous objects can be reused. A later
+failure needs its own digest from the new log.
+
+Use this only for private builds you started yourself. A digest detects
+changes relative to your log and cannot authenticate another person's
+workspace. The script refuses changed files, output links and concurrent
+use. Pinned relative source links must stay inside the source tree.
+If there is no usable digest, start in a fresh directory. This includes
+older builds, hard process kills and failures outside compilation.
+Keep an older active build running. It cannot acquire a checkpoint
+retroactively.
+
+Run `python3 -IB multiarch/mesa/test_build.py -v` from the checkout root to
+test the retry safeguards offline. The tests use temporary workspaces and
+local fixtures. They require no NDK, source downloads or running Android.
 
 ## Interpretation
 

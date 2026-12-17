@@ -3,17 +3,22 @@
 
 No device, system install, driver selection or release manifest is involved.
 --plan checks inputs and cross-build recipes without compiling any drivers.
+--resume SHA256 is only for a failed build that printed a checkpoint digest.
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -33,17 +38,135 @@ SOURCES = {
                              "a2b98567a149a74b0f50e91e825f9c0315d86e7be9b74394dae8b298caadb79e"),
 }
 SCRIPTS = ("build_llvm_android.sh", "build_glslang.sh", "configure_mesa_android.sh")
+RECIPE_SHA256 = {
+    "build_llvm_android.sh": "f10aef4e6fd6b5f867542d851a5f13b6ae1ba90a0275474dd7b22f270efe5417",
+    "build_glslang.sh": "23feeca14609fd467a5161a9fbcfc5d1d152354abca2afaa17c16ab016298be1",
+    "configure_mesa_android.sh": "07b67abfe52e3fdb50054a469820f73dcc558248aa339c34247466354442d80d",
+}
 DRIVERS = ("src/gallium/targets/lavapipe/vulkan.lvp.so",
            "src/gallium/targets/dri/libgallium_dri.so", "src/egl/libEGL_mesa.so",
            "src/mapi/es1api/libGLESv1_CM_mesa.so", "src/mapi/es2api/libGLESv2_mesa.so",
            "subprojects/libdrm-2.4.123/libdrm.so")
 REMOVED = "src/gallium/frontends/lavapipe/lvp_pipeline_cache.c"
 GIB = 1024 ** 3
+RECEIPT = ".xenoid-mesa-retry.json"
+HOST_TOOLS = ("bash", "cmake", "ninja", "meson", "patch", "pkg-config", "bison", "flex", "cc", "c++", "python3")
 
 
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@contextmanager
+def locked_workspace(root):
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(fd)
+        if (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700
+                or not os.path.samestat(info, root.lstat()) or root.resolve() != root):
+            raise ValueError("Expected a private, owned workspace without aliases")
+        yield
+    finally:
+        os.close(fd)
+
+
+def binding(args, tools):
+    """Recheck the original pins and bind the local build tools to the retry."""
+    for path, expected in ((args.base, kit["BASE"]), (args.ds, kit["DS"]),
+                           (args.llvm, LLVM), (args.libcutils, graphics["LIBCUTILS"])):
+        if not path.is_file() or path.is_symlink() or digest(path) != expected:
+            raise ValueError(f"Unexpected build input {path.name}")
+    for name, expected in {**kit["YUV"], "yuv.c": YUV_C}.items():
+        kit["checked"](ROOT / "addons/rootfs-graphics/mesa-yuv" / name, expected)
+    ndk = args.ndk.resolve()
+    files = [Path(__file__), PARTIAL, ROOT / "multiarch/native-graphics/build.py",
+             Path(sys.executable), ndk / "source.properties", ndk / "build/cmake/android.toolchain.cmake",
+             ndk / "shader-tools" / tools.parent.name / "glslc",
+             tools.parent / "sysroot/usr/lib/x86_64-linux-android/libc++_shared.so"]
+    files += [tools / name for name in ("clang", "ld.lld", "llvm-ar", "llvm-strip", "llvm-readelf",
+                                        "x86_64-linux-android33-clang", "x86_64-linux-android33-clang++")]
+    files += [Path(shutil.which(name)) for name in HOST_TOOLS]
+    deps = [(str(p.absolute()), str(p.resolve()), digest(p)) for p in files]
+    packages = [(name, importlib.metadata.version(name)) for name in ("Mako", "packaging", "PyYAML", "meson")]
+    variables = ("PATH", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CMAKE", "MESON", "NINJA")
+    state = (deps, packages, [os.environ.get(name) for name in variables], str(args.out),
+             args.out.stat().st_dev, args.out.stat().st_ino, os.geteuid())
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def inventory(root, *, inputs=False):
+    """Hash regular files without following output links or traversing source links."""
+    result = hashlib.sha256()
+    immutable = {"project", "upstream", "ds", "sources", "probes", *kit["YUV"], "yuv.c"}
+    # Meson creates these two files inside the source tree. They remain part
+    # of the full checkpoint, including the generated LLVM fallback program.
+    generated = {"sources/mesa/subprojects/.wraplock", "sources/mesa/subprojects/llvm/meson.build"}
+
+    def visit(path):
+        relative = path.relative_to(root).as_posix()
+        info = path.lstat()
+        if info.st_uid != os.geteuid():
+            raise ValueError(f"Foreign workspace entry {relative}")
+        if stat.S_ISDIR(info.st_mode):
+            value = "directory"
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            if inputs and relative in generated:
+                return
+            value = digest(path)
+        elif (stat.S_ISLNK(info.st_mode) and relative.startswith("sources/")
+              and relative not in generated and path.resolve().is_relative_to(root / "sources")):
+            # The pinned archives contain relative in-tree source links.
+            value = os.readlink(path)
+        else:
+            raise ValueError(f"Unsafe workspace entry {relative}")
+        result.update(json.dumps([relative, info.st_mode, value,
+                                  None if inputs else info.st_mtime_ns]).encode() + b"\n")
+        if stat.S_ISDIR(info.st_mode):
+            for child in sorted(path.iterdir()):
+                visit(child)
+
+    for child in sorted(root.iterdir()):
+        if child.name != RECEIPT and (not inputs or child.name in immutable):
+            visit(child)
+    return result.hexdigest()
+
+
+def checkpoint(root, key, initial):
+    if inventory(root, inputs=True) != initial:
+        raise ValueError("Prepared sources or recipes changed")
+    receipt = {"binding": key, "inputs": initial, "tree": inventory(root)}
+    data = json.dumps(receipt, sort_keys=True).encode()
+    with (root / RECEIPT).open("xb") as target:
+        target.write(data)
+        target.flush()
+        os.fsync(target.fileno())
+    print("Retry this same build with --resume", hashlib.sha256(data).hexdigest(),
+          file=sys.stderr, flush=True)
+
+
+def consume(root, key, token):
+    receipt = root / RECEIPT
+    info = receipt.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_size > 1024):
+        raise ValueError("Unsafe checkpoint file")
+    original = json.loads(kit["checked"](receipt, token))
+    if (original["binding"] != key or original["tree"] != inventory(root)
+            or original["inputs"] != inventory(root, inputs=True)):
+        raise ValueError("Build tools, sources or previous compilation state changed")
+    if ((root / "report.json").exists() or (root / "libraries").exists()
+            or not all((root / p).is_file() for p in ("probes/report.json", "sources/llvm/CMakeLists.txt",
+                                                      "sources/mesa/meson.build", "sources/glslang/CMakeLists.txt"))):
+        raise ValueError("Expected an incomplete compile with verified sources")
+    for name, expected in RECIPE_SHA256.items():
+        kit["checked"](root / "project/native/mesa-build" / name, expected)
+    for name, expected in {**kit["YUV"], "yuv.c": YUV_C}.items():
+        kit["checked"](root / name, expected)
+    kit["checked"](root / "sources/mesa" / kit["MESA_FILES"][-1], kit["HEADER"])
+    receipt.unlink()
+    return original["inputs"]
 
 
 def recipes(args):
@@ -82,6 +205,7 @@ def recipes(args):
     if options(mesa) != options(ds / "build-android.sh"):
         raise ValueError("V2 and DS Mesa options disagree")
     for name in SCRIPTS:
+        kit["checked"](scripts / name, RECIPE_SHA256[name])
         subprocess.run(["bash", "-n", scripts / name], check=True)
     return scripts
 
@@ -131,6 +255,7 @@ def sources(args, env):
     patch = args.out / "0010-android-yuv-import.patch"
     subprocess.run(["patch", "-p1", "-F", "0"], cwd=mesa, input=patch.read_bytes(), env=env, check=True)
     subprocess.run([sys.executable, "-IB", "check_import.py", mesa], cwd=args.out, env=env, check=True)
+    (mesa / "subprojects/llvm").mkdir(exist_ok=True)
 
 
 def build(args, scripts, env):
@@ -205,32 +330,9 @@ def inspect(root, tools, env):
     return artifacts
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("ndk", "base", "ds", "out"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("llvm", "libcutils"):
-        parser.add_argument("--" + name, type=Path)
-    parser.add_argument("--plan", action="store_true", help="only stage and check source recipes")
-    parser.add_argument("--jobs", type=int, default=1)
-    args = parser.parse_args()
-    args.out = args.out.resolve()
+def execute(args, tools):
     root = args.out
-    if args.jobs < 1 or root.is_relative_to(ROOT) or root.exists() or not root.parent.is_dir():
-        parser.error("Use positive --jobs and a new workspace outside the checkout")
-    tools = graphics["toolchain"](args.ndk)
-    if not args.plan:
-        if not (args.libcutils and args.llvm):
-            parser.error("Provide --libcutils and --llvm for compilation")
-        if not hasattr(tarfile, "data_filter") or sys.version_info < (3, 12):
-            parser.error("Use Python 3.12+ with tarfile data filtering")
-        if shutil.disk_usage(root.parent).free < 2 * GIB:
-            parser.error("Preserve the upstream 2 GiB free disk reserve")
-        for cmd in ("cmake", "ninja", "meson", "patch", "pkg-config", "bison", "flex", "cc", "c++"):
-            if not shutil.which(cmd):
-                parser.error(f"Missing host dependency {cmd}")
-    root.mkdir(mode=0o700)
-    scripts = recipes(args)
+    scripts = root / "project/native/mesa-build" if args.resume else recipes(args)
     report = {"drivers_built": False, "runtime_tested": False, "application_qualified": False,
               "base_sha256": kit["BASE"], "ds_sha256": kit["DS"], "ndk": graphics["NDK"],
               "target": "x86_64-linux-android33", "jobs": args.jobs}
@@ -239,14 +341,67 @@ def main():
                "ANDROID_NDK_ROOT": str(args.ndk.resolve()), "NDK_BIN": str(tools),
                "TMPDIR": str(root), "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C",
                "TASK_PYTHON": sys.executable, "PATH": str(root / "host-tools/bin") + os.pathsep + os.environ["PATH"]}
-        subprocess.run([sys.executable, "-IB", PARTIAL, "--ndk", args.ndk, "--base", args.base,
-                        "--ds", args.ds, "--libcutils", args.libcutils, "--out", root / "probes"],
-                       env=env, check=True)
-        sources(args, env)
-        build(args, scripts, env)
+        key = binding(args, tools)
+        if args.resume:
+            initial = consume(root, key, args.resume)
+            subprocess.run([sys.executable, "-IB", "check_import.py", root / "sources/mesa"],
+                           cwd=root, env=env, check=True)
+        else:
+            subprocess.run([sys.executable, "-IB", PARTIAL, "--ndk", args.ndk, "--base", args.base,
+                            "--ds", args.ds, "--libcutils", args.libcutils, "--out", root / "probes"],
+                           env=env, check=True)
+            sources(args, env)
+            initial = inventory(root, inputs=True)
+        try:
+            build(args, scripts, env)
+        except (subprocess.CalledProcessError, KeyboardInterrupt, OSError):
+            try:
+                checkpoint(root, key, initial)
+            except (OSError, ValueError) as error:
+                print("No safe retry checkpoint.", error, file=sys.stderr)
+            raise
+        if inventory(root, inputs=True) != initial:
+            raise ValueError("Build changed the original sources or recipes")
         report.update(artifacts=inspect(root, tools, env), llvm_sha256=LLVM, drivers_built=True)
-    (root / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    with (root / "report.json").open("x") as output:
+        json.dump(report, output, indent=2, sort_keys=True)
+        output.write("\n")
     print(json.dumps(report, sort_keys=True))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("ndk", "base", "ds", "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    for name in ("llvm", "libcutils"):
+        parser.add_argument("--" + name, type=Path)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--plan", action="store_true", help="only stage and check source recipes")
+    action.add_argument("--resume", metavar="SHA256", help="checkpoint digest from a failed build")
+    parser.add_argument("--jobs", type=int, default=1)
+    args = parser.parse_args()
+    root = args.out.absolute()
+    if args.resume is not None and not re.fullmatch("[0-9a-f]{64}", args.resume):
+        parser.error("Supply the original checkpoint digest from the failed build log")
+    if (args.jobs < 1 or root.resolve() != root or root.is_relative_to(ROOT)
+            or not root.parent.is_dir() or root.exists() != bool(args.resume)):
+        parser.error("Use a new private workspace outside the checkout or a checkpoint with --resume")
+    args.out = root
+    tools = graphics["toolchain"](args.ndk)
+    if not args.plan:
+        if not (args.libcutils and args.llvm):
+            parser.error("Provide --libcutils and --llvm for compilation")
+        if not hasattr(tarfile, "data_filter") or sys.version_info < (3, 12):
+            parser.error("Use Python 3.12+ with tarfile data filtering")
+        if shutil.disk_usage(root.parent).free < 2 * GIB:
+            parser.error("Preserve the upstream 2 GiB free disk reserve")
+        for cmd in HOST_TOOLS:
+            if not shutil.which(cmd):
+                parser.error(f"Missing host dependency {cmd}")
+    if not args.resume:
+        root.mkdir(mode=0o700)
+    with locked_workspace(root):
+        execute(args, tools)
 
 
 if __name__ == "__main__":

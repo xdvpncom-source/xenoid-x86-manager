@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Generate and run the pinned Bluetooth build recipes for ReDroid x86_64.
 
-Runs only on an owned source checkout. Never changes the Ninja graph, Android
-runtime or the ARM64 qualification, and does not authorize deployment.
+Runs only on an owned source checkout. Only the pinned Android build tools
+generate Ninja graphs. This runner leaves Android devices and the ARM64
+qualification untouched and does not authorize deployment.
 """
 from __future__ import annotations
 
@@ -137,9 +138,9 @@ def check_soong(root):
 def check_graph(root):
     soong = check_soong(root)
     combined = check_file(root / OUT / "combined.ninja")
-    includes = [line.strip() for line in combined.read_text().splitlines()
-                if re.match(r"(?:include|subninja)\b", line.strip())]
-    require(includes == ["subninja " + str(soong)],
+    directives = [line.strip() for line in combined.read_text().splitlines()
+                  if re.match(r"(?:include|subninja|build|rule|default)\b", line.strip())]
+    require(directives == ["subninja " + str(soong)],
             "Unexpected combined graph. Inspect the graph log before continuing.")
 
 
@@ -177,13 +178,157 @@ def combine_preflight(root):
     return sha256_file(graph)
 
 
-def verify_combine(root, before, evidence):
+def write_once(path, record):
+    with path.open("x") as stream:
+        json.dump(record, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+
+
+def combine_script(bundle, root, evidence):
+    # Both attempts run identical bytes. Each log stays beside its own script.
+    return replace(combine_recipe(bundle, root, evidence), "$DIST_DIR/combine.log",
+                   "${0%/*}/combine.log")
+
+
+def check_ui_log(root, log, *, regenerated):
+    lines = [line.strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", log.read_text()).splitlines()
+             if line.strip()]
+    require(lines and not any(re.search(r"(?i)\b(?:failed|error|fatal|panic)\b", line)
+                              for line in lines), "Soong UI log missing or failed")
+    steps = [line for line in lines if re.match(r"\[ *\d+%", line) or "regenerate globs shard" in line or
+             "analyzing Android.bp" in line or "ninja: no work to do." in line]
+    if not regenerated:
+        require(steps == ["ninja: no work to do."] and lines[-1] == steps[-1],
+                "Expected a clean 'ninja: no work to do.' replay")
+        return
+    final = ("[100% 1025/1025] analyzing Android.bp files and generating ninja file at "
+             + str(root / OUT / "soong/build.ninja"))
+    require(len(steps) == 1025 and steps[-1] == final, "Expected one complete glob regeneration")
+    for index, line in enumerate(steps[:-1]):
+        require(re.fullmatch(rf"\[ *\d+% {index+1}/1025\] regenerate globs shard {index} of 1024",
+                             line), "Unexpected glob regeneration sequence")
+
+
+def graph_hashes(root):
+    def digest(name):
+        path = root / OUT / name
+        if not path.is_file() or path.resolve() != path:
+            return None
+        return sha256_file(path)
+    return digest("soong/build.ninja"), digest("combined.ninja")
+
+
+def check_transition(root, record, log):
+    require(record["ui_status"] == 0 and sha256_file(check_file(log)) == record["ui_log_sha256"],
+            "Soong UI failed or its original log changed")
+    changed = record["soong_sha256_before"] != record["soong_sha256_after"]
+    first = record["phase"] == "combine"
+    check_ui_log(root, log, regenerated=first and changed)
+    require(record["combined_sha256_after"] and record["soong_sha256_after"],
+            "Missing generated graph")
+    if first:
+        require(record["combined_sha256_before"] is None, "Unexpected prior combined graph")
+        if changed:
+            return "failed_regeneration"
+    else:
+        require(not changed and record["combined_sha256_before"] == record["combined_sha256_after"],
+                "Soong or combined graph changed during replay")
+    return "verified"
+
+
+def verify_combine(root, before, evidence, *, attempt=None):
+    after, combined = graph_hashes(root)
+    record = {"soong_sha256_before": before, "soong_sha256_after": after,
+              "combined_sha256_before": None, "combined_sha256_after": combined,
+              "status": "failed"}
+    record.update(attempt or {})
+    receipt = evidence / "combine-receipt.json"
+    try:
+        check_graph(root)
+        if attempt:
+            record["status"] = check_transition(root, record, evidence / "combine.log")
+        require(before == after, "Soong graph changed during combination. Review the failed "
+                "first pass before running the explicit recombine phase.")
+        require(not os.path.lexists(receipt), "Evidence already recorded")
+        record["status"] = "verified"
+    except (ValueError, OSError) as exc:
+        record["reason"] = str(exc)
+        raise
+    finally:
+        if (attempt or record["status"] == "verified") and not os.path.lexists(receipt):
+            write_once(receipt, record)
+    print(f"Verified Soong SHA-256 {after} and combined SHA-256 {combined}.")
+
+
+def read_attempt(root, bundle, phase):
+    dist = root / DIST
+    request = check_file(dist / (phase + ".json"))
+    data = json.loads(request.read_bytes())
+    require(re.fullmatch(phase + r"-[a-z0-9_]+", data["directory"]), "Invalid evidence directory")
+    evidence = dist / data["directory"]
+    receipt = check_file(evidence / "combine-receipt.json")
+    record = json.loads(receipt.read_bytes())
+    require(record["phase"] == phase and record["request_sha256"] == sha256_file(request)
+            and record["soong_sha256_before"] == data["soong_sha256_before"]
+            and record["combined_sha256_before"] == data["combined_sha256_before"]
+            and data["graph_log_sha256"] == sha256_file(check_file(dist / "graph.log")),
+            "Combination request, graph log or receipt changed")
+    script = check_file(evidence / "run.sh")
+    require(script.read_bytes() == combine_script(bundle, root, evidence).encode()
+            and sha256_file(script) == data["recipe_sha256"], "Soong UI recipe changed")
+    require(check_transition(root, record, evidence / "combine.log") == record["status"],
+            "Inconsistent combination receipt")
+    return record, data, sha256_file(receipt)
+
+
+def recorded_graph(root, bundle, *, replay_env=None):
+    """Require the graph files to match a verified attempt or an eligible first pass."""
     check_graph(root)
-    after = sha256_file(root / OUT / "soong/build.ninja")
-    record = {"soong_sha256_before": before, "soong_sha256_after": after}
-    (evidence / "combine-receipt.json").write_text(json.dumps(record, indent=2) + "\n")
-    require(before == after, "Soong graph changed during combination. Inspect the evidence.")
-    print(f"Combined graph includes only the original Soong graph (SHA-256 {after}).")
+    for prefix in ("Android", "installs"):
+        check_file(root / OUT / "soong" / f"{prefix}-{PRODUCT}.mk")
+    first, request, first_sha = read_attempt(root, bundle, "combine")
+    repeated = os.path.lexists(root / DIST / "recombine.json")
+    if replay_env is not None:
+        require(first["status"] == "failed_regeneration" and not repeated,
+                "Only a single explicit replay of the failed glob regeneration is permitted")
+        require(request["env_sha256"] == replay_env, "The original Soong environment changed")
+        latest = first
+    elif first["status"] == "failed_regeneration":
+        require(repeated, "First pass regenerated Soong. Review the evidence and run recombine.")
+        latest, repeat, _ = read_attempt(root, bundle, "recombine")
+        require(repeat["first_receipt_sha256"] == first_sha
+                and repeat["env_sha256"] == request["env_sha256"]
+                and latest["soong_sha256_before"] == first["soong_sha256_after"]
+                and latest["combined_sha256_before"] == first["combined_sha256_after"]
+                and latest["status"] == "verified", "Replay does not match the failed first pass")
+    else:
+        require(not repeated and first["status"] == "verified", "Unexpected replay or failed first pass")
+        latest = first
+    expected = latest["soong_sha256_after"], latest["combined_sha256_after"]
+    require(graph_hashes(root) == expected, "Graph files changed since the recorded attempt")
+    return (*expected, first_sha)
+
+
+def run_combination(root, bundle, env, evidence, phase):
+    env_sha = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
+    if phase == "combine":
+        before, combined, first_sha = combine_preflight(root), None, None
+    else:
+        before, combined, first_sha = recorded_graph(root, bundle, replay_env=env_sha)
+    script = evidence / "run.sh"
+    script.write_text(combine_script(bundle, root, evidence))
+    subprocess.run(["bash", "-n", script], env=env, cwd=root, check=True)
+    request = root / DIST / (phase + ".json")
+    write_once(request, {"directory": evidence.name, "recipe_sha256": sha256_file(script),
+                         "env_sha256": env_sha, "graph_log_sha256": sha256_file(root / DIST / "graph.log"),
+                         "soong_sha256_before": before, "combined_sha256_before": combined,
+                         "first_receipt_sha256": first_sha})
+    result = subprocess.run(["bash", script, "combine", root], env=env, cwd=root)
+    log = evidence / "combine.log"
+    attempt = {"phase": phase, "request_sha256": sha256_file(request),
+               "combined_sha256_before": combined, "ui_status": result.returncode,
+               "ui_log_sha256": sha256_file(log) if log.is_file() and not log.is_symlink() else None}
+    verify_combine(root, before, evidence, attempt=attempt)
 
 
 def select_variant(rows, root):
@@ -276,7 +421,8 @@ def select(root, env, evidence):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
-    parser.add_argument("phase", choices=("patch", "graph", "combine", "select", "host", "build", "commands"))
+    parser.add_argument("phase", choices=("patch", "graph", "combine", "recombine", "select",
+                                           "host", "build", "commands"))
     parser.add_argument("source", type=Path)
     args = parser.parse_args()
     require(platform.system() == "Linux" and platform.machine() == "x86_64",
@@ -295,10 +441,12 @@ def main():
     dist.mkdir(exist_ok=True)
     evidence = Path(tempfile.mkdtemp(prefix=args.phase + "-", dir=dist))
     print(f"Evidence directory {evidence}", flush=True)
-    if args.phase == "combine":
-        before = combine_preflight(root)
-        (evidence / "soong-before.sha256").write_text(before + "\n")
-    elif args.phase != "graph":
+    if args.phase in ("combine", "recombine"):
+        return run_combination(root, bundle, env, evidence, args.phase)
+    if args.phase == "graph":
+        require(not os.path.lexists(dist / "combine.json"), "Preserve the recorded graph log")
+    else:
+        recorded_graph(root, bundle)
         targets = select(root, env, evidence)
         if args.phase == "select":
             return
@@ -314,14 +462,11 @@ def main():
             env["NINJA_ARGS"] = "-d keeprsp"
     host = args.phase == "host"
     script = evidence / "run.sh"
-    script.write_text(combine_recipe(bundle, root, evidence) if args.phase == "combine"
-                      else recipe(bundle, root, evidence, host=host))
+    script.write_text(recipe(bundle, root, evidence, host=host))
     subprocess.run(["bash", "-n", script], env=env, cwd=root, check=True)
     subprocess.run(["bash", script, *([] if host else [args.phase, root])],
                    env=env, cwd=root, check=True)
-    if args.phase == "combine":
-        verify_combine(root, before, evidence)
-    elif args.phase == "build":
+    if args.phase == "build":
         require(all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in targets),
                 "The selected build did not produce both service files")
         print("Build complete. Run commands and perform independent x86_64 qualification before any deployment.")

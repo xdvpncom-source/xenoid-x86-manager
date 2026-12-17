@@ -35,9 +35,12 @@ The following commands exercise the original build and runtime gates. The curren
 ```bash
 sudo -H xenoid-fleet create 1 --no-google-services --if-missing
 sudo -H python3 -IB multiarch/port/report.py
+sudo -H python3 -IB multiarch/port/report.py --with-doctor
 sudo -H xenoid-fleet run 1 -- doctor --require-runtime
 sudo -H bash install.sh --check
 ```
+
+The host installer checks Binder and both netfilter stacks. It enables [the Binder mount](multiarch/dev-binderfs.mount) before Docker at boot on a fresh machine, leaving existing system mount definitions intact. The optional `--with-doctor` report checks every registered device with the original CLI and omits raw device data. Its top-level `ready` flag requires a complete build and at least one device, with all checks passing on every device. The nested build inventory alone never tests a runtime.
 
 The original installer remains available as [install-arm64.sh](install-arm64.sh), including the explicitly selected controller entry point. The legacy release uses public ARM64 assets and may download them from the original project. Its release archives do not certify the amd64 binaries. This tree includes no private panel, device data, access tokens, SDK archives or locally built APKs.
 
@@ -48,6 +51,8 @@ The target follows [Umiade/xenoid at c07e56b](https://github.com/Umiade/xenoid/t
 ```bash
 python3 -B -m unittest discover -s multiarch/tests -v
 python3 -B multiarch/bluetooth/test_run.py
+python3 -IB multiarch/bluetooth/test_validate_elf.py
+python3 -IB multiarch/mesa/test_build.py
 curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
     https://codeload.github.com/Umiade/xenoid/tar.gz/c07e56b4aef8cd7e4d56eed11c84781369d29997 \
     -o ../xenoid-c07e56b.tar.gz

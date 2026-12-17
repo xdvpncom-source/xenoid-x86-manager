@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 spec = importlib.util.spec_from_file_location("bluetooth_build", Path(__file__).with_name("run.py"))
@@ -44,6 +45,47 @@ build/make/core/soong_java_prebuilt.mk:158: error: done.
 03:33:28 ckati failed with: exit status 1
 """)
     return graph, log
+
+
+def regeneration(graph):
+    shards = [f"[{(i+1)*100//1025:3}% {i+1}/1025] regenerate globs shard {i} of 1024"
+              for i in range(1024)]
+    return "\n".join([*shards, "[100% 1025/1025] analyzing Android.bp files and generating "
+                      f"ninja file at {graph}", ""])
+
+
+def simulate_ui(root, phase, output, *, graph_text=None, extra="", returncode=0, env=None):
+    """Run the real Python phase against a simulated Soong process."""
+    evidence = Path(tempfile.mkdtemp(prefix=phase + "-", dir=root / bt.DIST))
+    graph = root / bt.OUT / "soong/build.ninja"
+    script = evidence / "run.sh"
+    run = subprocess.run
+
+    def invoke(args, **kwargs):
+        if args == ["bash", "-n", script]:
+            return run(args, **kwargs)
+        if args != ["bash", script, "combine", root]:
+            raise AssertionError(args)
+        if graph_text:
+            graph.write_text(graph_text)
+        (root / bt.OUT / "combined.ninja").write_text(f"subninja {graph}\n{extra}")
+        (evidence / "combine.log").write_text(output)
+        return subprocess.CompletedProcess(args, returncode)
+
+    with mock.patch.object(bt.subprocess, "run", side_effect=invoke):
+        bt.run_combination(root, bt.DEFAULT_BUNDLE, env or {}, evidence, phase)
+    return evidence
+
+
+def changed_first_pass(root):
+    graph, _ = partial_graph(root)
+    try:
+        simulate_ui(root, "combine", regeneration(graph), graph_text="# regenerated graph\n")
+    except ValueError as exc:
+        if "graph changed" not in str(exc):
+            raise
+    dist = root / bt.DIST
+    return dist / json.loads((dist / "combine.json").read_text())["directory"]
 
 
 def commands():
@@ -159,6 +201,98 @@ class BluetoothBuild(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "graph changed"):
                 bt.verify_combine(root, before, log.parent)
 
+    def test_explicit_recombine_keeps_both_attempts_and_links_all_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            first = changed_first_pass(root)
+            saved = {path: path.read_bytes() for path in first.iterdir()}
+            first_record = json.loads((first / "combine-receipt.json").read_text())
+            self.assertEqual(first_record["status"], "failed_regeneration")
+            self.assertNotEqual(first_record["soong_sha256_before"], first_record["soong_sha256_after"])
+            self.assertIsNone(first_record["combined_sha256_before"])
+            with self.assertRaisesRegex(ValueError, "run recombine"):
+                bt.recorded_graph(root, bt.DEFAULT_BUNDLE)
+            second = simulate_ui(root, "recombine", "ninja: no work to do.\n")
+            self.assertEqual(saved, {path: path.read_bytes() for path in first.iterdir()})
+            self.assertEqual(saved[first / "run.sh"], (second / "run.sh").read_bytes())
+            second_record = json.loads((second / "combine-receipt.json").read_text())
+            self.assertEqual(second_record["status"], "verified")
+            self.assertEqual(bt.recorded_graph(root, bt.DEFAULT_BUNDLE)[2],
+                             bt.sha256_file(first / "combine-receipt.json"))
+            for name in ("soong", "combined"):
+                initial = first_record[name + "_sha256_after"]
+                self.assertEqual(len(initial), 64)
+                self.assertEqual(second_record[name + "_sha256_before"], initial)
+                self.assertEqual(second_record[name + "_sha256_after"], initial)
+            with self.assertRaisesRegex(ValueError, "single explicit replay"):
+                simulate_ui(root, "recombine", "ninja: no work to do.\n")
+
+    def test_recombine_refuses_changed_inputs_or_untracked_graph(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            first = changed_first_pass(root)
+            for path in (first / "run.sh", first / "combine.log", root / bt.DIST / "graph.log",
+                         root / bt.OUT / "combined.ninja", root / bt.OUT / "soong/build.ninja"):
+                previous = path.read_bytes()
+                path.write_bytes(previous + b"# changed\n")
+                with self.assertRaises(ValueError):
+                    simulate_ui(root, "recombine", "ninja: no work to do.\n")
+                path.write_bytes(previous)
+            with self.assertRaisesRegex(ValueError, "environment changed"):
+                simulate_ui(root, "recombine", "ninja: no work to do.\n", env={"TERM": "xterm"})
+            self.assertFalse((root / bt.DIST / "recombine.json").exists())
+            (root / bt.DIST / "combine.json").unlink()
+            with self.assertRaises(ValueError):
+                bt.recorded_graph(root, bt.DEFAULT_BUNDLE)
+
+    def test_recombine_refuses_incomplete_glob_evidence_or_failed_ui(self):
+        for defect in ("unrelated", "missing", "failed", "error"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                graph, _ = partial_graph(root)
+                output = regeneration(graph)
+                if defect == "unrelated":
+                    output = "ninja: no work to do.\n"
+                if defect == "missing":
+                    output = output.replace("shard 40 of 1024", "shard 39 of 1024")
+                if defect == "error":
+                    output += "FAILED: unrelated rule\n"
+                with self.assertRaises(ValueError):
+                    simulate_ui(root, "combine", output, graph_text="# regenerated\n",
+                                returncode=int(defect == "failed"))
+                for action in (lambda: simulate_ui(root, "recombine", "ninja: no work to do.\n"),
+                               lambda: bt.recorded_graph(root, bt.DEFAULT_BUNDLE)):
+                    with self.assertRaises(ValueError):
+                        action()
+
+    def test_recombine_fails_closed_on_drift_or_new_work(self):
+        for defect in ("soong", "combined", "work", "failure", "scope"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                changed_first_pass(root)
+                extra = {"combined": "# changed\n", "scope": "include other.ninja\n"}.get(defect, "")
+                output = ("[100% 1/1] running\n" if defect == "work" else "") + "ninja: no work to do.\n"
+                with self.assertRaises(ValueError):
+                    simulate_ui(root, "recombine", output, extra=extra,
+                                graph_text="# different\n" if defect == "soong" else None,
+                                returncode=int(defect == "failure"))
+                receipt = next((root / bt.DIST).glob("recombine-*/combine-receipt.json"))
+                record = json.loads(receipt.read_text())
+                self.assertEqual(record["status"], "failed")
+                self.assertEqual(len(record["combined_sha256_before"]), 64)
+                self.assertEqual(len(record["combined_sha256_after"]), 64)
+                with self.assertRaises(ValueError):
+                    bt.recorded_graph(root, bt.DEFAULT_BUNDLE)
+
+    def test_verified_first_attempt_disallows_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            partial_graph(root)
+            simulate_ui(root, "combine", "ninja: no work to do.\n")
+            bt.recorded_graph(root, bt.DEFAULT_BUNDLE)
+            with self.assertRaisesRegex(ValueError, "single explicit replay"):
+                simulate_ui(root, "recombine", "ninja: no work to do.\n")
+
     def test_mismatch_and_ambiguity_stop_selection(self):
         for bad in ([], targets(VARIANT)[1:], targets(VARIANT[:-4]),
                     targets("android_vendor.33_x86_64_cfi_disabled"),
@@ -179,9 +313,10 @@ class BluetoothBuild(unittest.TestCase):
             graph = out / "combined.ninja"
             graph.write_text(f"subninja {soong}\n")
             bt.check_graph(root)
-            graph.write_text(f"subninja {soong}\ninclude replacement.ninja\n")
-            with self.assertRaises(ValueError):
-                bt.check_graph(root)
+            for extra in ("include replacement.ninja", "build unexpected: phony", "default other"):
+                graph.write_text(f"subninja {soong}\n{extra}\n")
+                with self.assertRaises(ValueError):
+                    bt.check_graph(root)
 
     def test_command_evidence_retains_all_fatal_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
