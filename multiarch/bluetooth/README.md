@@ -131,9 +131,27 @@ python3 -IB "$bundle/build/source_tree.py" create --root "$source_root" \
   --plan "$bundle/build/source-plan.json" --approved-patch "$bundle/patch-manifest.json" \
   --output "$manifest"
 manifest_sha256=$(sha256sum "$manifest" | cut -d' ' -f1)
+```
+
+Use the source verifier on a fresh unpacking of the Git-free payload.
+Some pinned projects contain only an empty Git repository. The strict
+archive verifier rejects extra directories in the original checkout,
+including `device/generic/qemu` when its tree is empty. The pinned
+packing tool verifies the manifest against the checkout and rechecks
+each file as it streams the bytes. Keep the original checkout for
+the commands and both ELF paths. Allow at least 11 GiB for the payload.
+
+```bash
+set -o pipefail
+payload=$(mktemp -d)
+python3 -IB "$bundle/build/source_tree.py" pack --root "$source_root" \
+  --manifest "$manifest" --manifest-sha256 "$manifest_sha256" |
+  tar --no-same-owner --same-permissions -xf - -C "$payload"
+python3 -IB "$bundle/build/source_tree.py" verify --root "$payload" \
+  --manifest "$manifest" --manifest-sha256 "$manifest_sha256"
 python3 -I -B multiarch/bluetooth/validate_elf.py \
   --service "$stripped" --unstripped "$full" --commands-dir "$commands_dir" \
-  --source-root "$source_root" --source-manifest "$manifest" \
+  --source-root "$payload" --source-manifest "$manifest" \
   --manifest-sha256 "$manifest_sha256"
 ```
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class RetryTests(unittest.TestCase):
@@ -47,6 +48,34 @@ class RetryTests(unittest.TestCase):
         token = log.getvalue().strip().split()[-1]
         self.assertEqual(self.build.digest(self.receipt), token)
         return token
+
+    def stage(self, command, **options):
+        root = options["cwd"]
+        self.assertIn("--no-rebuild", command)
+        self.assertEqual(command[command.index("--tags") + 1], "runtime")
+        dest = command[command.index("--destdir") + 1]
+        self.assertEqual(dest.parent, root)
+        prefix = dest / root.relative_to("/") / "install-mesa-android"
+        (prefix / "lib").mkdir(parents=True)
+        (prefix / "share/vulkan/icd.d").mkdir(parents=True)
+        (prefix / "share/vulkan/icd.d" / Path(self.build.ICD).name).write_text("{}")
+        for driver in self.build.DRIVERS:
+            (prefix / "lib" / Path(driver).name).write_bytes(b"fixture")
+        return prefix
+
+    def test_only_installed_runtime_drivers(self):
+        with patch("subprocess.run", side_effect=self.stage):
+            staged = self.build.install_drivers(self.root, {})
+        self.assertEqual(len(staged), 6)
+        self.assertEqual([p.name for p in staged], [Path(p).name for p in self.build.DRIVERS])
+        self.assertTrue(all(p.is_relative_to(self.root / "runtime-stage") for p in staged))
+
+    def test_reject_extra_build_stub(self):
+        def unexpected(*args, **kwargs):
+            prefix = self.stage(*args, **kwargs)
+            (prefix / "lib/libhardware.so").write_bytes(b"stub")
+        with patch("subprocess.run", side_effect=unexpected), self.assertRaisesRegex(ValueError, "inventory"):
+            self.build.install_drivers(self.root, {})
 
     def test_digest_and_binding_then_single_use(self):
         token = self.issue()

@@ -182,7 +182,7 @@ for parent, dirs, names in os.walk(source):
 PY
 fi
 packages sudo kmod adb e2fsprogs xz-utils build-essential clang llvm libclang-dev libbpf-dev libelf-dev \
-    zlib1g-dev libssl-dev pkg-config cmake ninja-build openjdk-17-jdk-headless unzip zip file rsync iptables nodejs
+    zlib1g-dev libssl-dev pkg-config cmake ninja-build openjdk-17-jdk-headless unzip zip file rsync iptables nodejs udev
 kernel=$(uname -r)
 [[ -d /lib/modules/$kernel/build ]] || packages "linux-headers-$kernel"
 bpftool version >/dev/null 2>&1 || packages "linux-tools-$kernel"
@@ -235,6 +235,24 @@ doc = json.load(sys.stdin)
 if doc.get("ok") is not True or doc.get("settings") != {"renderer_label": None}:
     sys.exit("The existing QA renderer is incompatible with native x86_64. Existing settings retained.")
 '
+# Wait for device initialization without changing the signed-off QA helper.
+dropin_dir=/etc/systemd/system/xenoid-qa-zram.service.d
+dropin=$dropin_dir/20-xenoid-amd64.conf
+[[ ! -L $dropin_dir && ! -L $dropin && ! -L $prefix/prepare-zram.sh ]] ||
+    fail 'Unexpected symlink in the zram preparation paths.'
+if [[ -e $dropin ]]; then
+    cmp -s "$src/20-xenoid-amd64.conf" "$dropin" || fail "An existing $dropin differs from Xenoid."
+fi
+if [[ -e $prefix/prepare-zram.sh ]]; then
+    cmp -s "$src/prepare-zram.sh" "$prefix/prepare-zram.sh" ||
+        fail 'Existing zram preparation script differs from Xenoid.'
+fi
+install -m 0755 "$src/prepare-zram.sh" "$prefix/prepare-zram.sh"
+if [[ ! -e $dropin ]]; then
+    install -d -m 0755 "$dropin_dir"
+    install -m 0644 "$src/20-xenoid-amd64.conf" "$dropin"
+    systemctl daemon-reload
+fi
 # No service reload is necessary on an unchanged installation. In particular,
 # a lease can exist before a container has been created. Re-running the full
 # QA installer would require a live cgroup binding for that lease. Retain the

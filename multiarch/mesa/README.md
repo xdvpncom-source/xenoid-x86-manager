@@ -111,6 +111,10 @@ local fixtures. They require no NDK, source downloads or running Android.
   checks, and reapplies patch 0010 to the complete DS overlay with zero fuzz.
   The original V2 CMake and Meson recipes keep the LLVM TargetData fallback,
   undefined-symbol rejection and Android stub link configuration.
+  Meson also generates the x86_64 ICD descriptor. Its runtime install runs
+  under a private DESTDIR to remove intermediate build RUNPATH entries.
+  Only the six named Mesa and libdrm DSOs enter the library inventory from
+  that staging area. No shared libraries are installed on the host.
 - On successful compilation, `libraries/` contains the eight linked libraries
   and `probes/` also includes both YUV test programs. The top-level
   `report.json` records hashes after ELF architecture, dependencies, SONAMEs,

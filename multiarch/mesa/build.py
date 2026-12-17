@@ -47,6 +47,7 @@ DRIVERS = ("src/gallium/targets/lavapipe/vulkan.lvp.so",
            "src/gallium/targets/dri/libgallium_dri.so", "src/egl/libEGL_mesa.so",
            "src/mapi/es1api/libGLESv1_CM_mesa.so", "src/mapi/es2api/libGLESv2_mesa.so",
            "subprojects/libdrm-2.4.123/libdrm.so")
+ICD = "src/gallium/targets/lavapipe/lvp_icd.x86_64.json"
 REMOVED = "src/gallium/frontends/lavapipe/lvp_pipeline_cache.c"
 GIB = 1024 ** 3
 RECEIPT = ".xenoid-mesa-retry.json"
@@ -275,7 +276,7 @@ def build(args, scripts, env):
     env["LLVM_TABLEGEN"] = str(host / "bin/llvm-tblgen")
     for name in SCRIPTS:
         run("bash", scripts / name)
-    run("ninja", "-C", root / "build-mesa-android", "-j", jobs, *DRIVERS)
+    run("ninja", "-C", root / "build-mesa-android", "-j", jobs, *DRIVERS, ICD)
 
 
 def inspect_library(tools, path, libraries, env):
@@ -304,11 +305,31 @@ def inspect_library(tools, path, libraries, env):
             "needed": sorted(needed), "required_exports": sorted(exports), "bytes": path.stat().st_size}
 
 
+def install_drivers(root, env):
+    # Meson puts build-tree RUNPATH entries for the Android stubs and
+    # subprojects on intermediate DSOs. Only inspect the runtime install.
+    built = root / "build-mesa-android"
+    dest = root / "runtime-stage"
+    dest.mkdir(mode=0o700)
+    subprocess.run(["meson", "install", "-C", built, "--no-rebuild", "--tags", "runtime",
+                    "--destdir", dest], cwd=root, env=env, check=True)
+    prefix = dest / root.relative_to("/") / "install-mesa-android"
+    files = [prefix / "lib" / Path(name).name for name in DRIVERS]
+    icd = prefix / "share/vulkan/icd.d" / Path(ICD).name
+    for path in [*files, icd]:
+        if (path.resolve(strict=True) != path or not path.is_file() or
+                path.stat().st_nlink != 1 or path.stat().st_size == 0):
+            raise ValueError(f"Unexpected Mesa installation output {path.name}")
+    if set((prefix / "lib").iterdir()) != set(files):
+        raise ValueError("Unexpected Mesa runtime library inventory")
+    return files
+
+
 def inspect(root, tools, env):
+    drivers = install_drivers(root, env)
     lib = root / "libraries"
     lib.mkdir()
-    built = root / "build-mesa-android"
-    paths = [built / p for p in DRIVERS] + [root / "build-llvm-android/lib/libLLVM.so",
+    paths = drivers + [root / "build-llvm-android/lib/libLLVM.so",
             tools.parent / "sysroot/usr/lib/x86_64-linux-android/libc++_shared.so"]
     artifacts = {}
     for src in paths:
