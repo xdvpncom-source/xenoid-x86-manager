@@ -1,0 +1,190 @@
+{
+  "build": {
+    "schema": "dev.xenoid.amd64-build-inventory/v1",
+    "revision": "c07e56b4aef8cd7e4d56eed11c84781369d29997",
+    "platform": "linux/amd64",
+    "targets": 26,
+    "verified": [
+      "daemon",
+      "keymint",
+      "input",
+      "profile",
+      "rootd",
+      "netctl",
+      "svcman",
+      "sensorsHal",
+      "gralloc",
+      "hwcomposer",
+      "cameraProvider",
+      "ril",
+      "radioConfig",
+      "shimArm64",
+      "pivot",
+      "propArea",
+      "profileColdSeed",
+      "profileHwc",
+      "profilePacer",
+      "rendererControl",
+      "glesRenderer",
+      "proxySandbox"
+    ],
+    "unavailable": {
+      "hide": "artifact_record_unavailable",
+      "overlay": "artifact_record_unavailable",
+      "zygote": "artifact_record_unavailable",
+      "profileZygote": "artifact_record_unavailable"
+    },
+    "allRecordsVerified": false,
+    "runtimeTested": false
+  },
+  "checks": [
+    {
+      "device": "phone-1",
+      "ok": false,
+      "complete": false,
+      "runtimeAvailable": false,
+      "runtimeRequired": true,
+      "checks": [
+        {
+          "name": "host",
+          "ok": true
+        },
+        {
+          "name": "preflight",
+          "ok": true
+        },
+        {
+          "name": "storage",
+          "ok": false
+        },
+        {
+          "name": "gates",
+          "ok": true,
+          "skipped": true,
+          "reason": "gate-records-incomplete"
+        },
+        {
+          "name": "runtime",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "device": "phone-2",
+      "ok": false,
+      "complete": false,
+      "runtimeAvailable": false,
+      "runtimeRequired": true,
+      "checks": [
+        {
+          "name": "host",
+          "ok": true
+        },
+        {
+          "name": "preflight",
+          "ok": true
+        },
+        {
+          "name": "storage",
+          "ok": false
+        },
+        {
+          "name": "gates",
+          "ok": true,
+          "skipped": true,
+          "reason": "gate-records-incomplete"
+        },
+        {
+          "name": "runtime",
+          "ok": false
+        }
+      ]
+    }
+  ],
+  "ready": false,
+  "hostAfterReboot": {
+    "active": [
+      "dev-binderfs.mount",
+      "docker.service",
+      "xenoid-qa-zram.service",
+      "xenoid-qa-resources.timer",
+      "xenoid-qa-graphics.timer"
+    ],
+    "zramRestarts": 0,
+    "auxiliaryBuildSwap": false
+  },
+  "isolatedComponents": {
+    "baseImage": "redroid/redroid@sha256:36d6d21bcf7e92d78eabaa6f1748e5cf0e9fb15176c0091794168be012c5c22e",
+    "qualifiesFleet": false,
+    "bluetooth": {
+      "entries": 231233,
+      "source": {
+        "manifest_sha256": "e299daa44d683e98cee45c804b29e0173b6c0903ca311b17b3afe9ab12d14c87",
+        "patch_sha256": "7c2ed6b3fdcfbebcca47bd5b5d9c31e2c3506a9716c32cf8c5348295b5398cac",
+        "projects": 319,
+        "tree_sha256": "cca4e5fd3ed5b3901de8dc97468612dde5ded0adc3fdf4451a3397b420b1ae7b",
+        "verified_ignorelist_paths": [
+          "external/compiler-rt/lib/cfi/cfi_blocklist.txt"
+        ],
+        "verifier_sha256": "86441c6143ee0c1f2c587a0469b1c9c8cb3eebcc28296ad42ab5c3b8f64c2e67"
+      },
+      "sha256": "a8e722a3728fa9ccc7e5c64b0134c1450a7f559c4a645abd30204d52953aa502",
+      "buildId": "efab3b9abf31a98bd1111d7f5561db83",
+      "cfiVerified": true,
+      "variant": "android_vendor.33_x86_64_cfi",
+      "dependencies": [
+        "android.hardware.bluetooth@1.0.so",
+        "android.hardware.bluetooth@1.1.so",
+        "libbase.so",
+        "libhidlbase.so",
+        "libjsoncpp.so",
+        "libutils.so",
+        "libprotobuf-cpp-lite-3.9.1.so",
+        "libcutils.so",
+        "liblog.so",
+        "libc++.so",
+        "libc.so",
+        "libm.so",
+        "libdl.so"
+      ],
+      "strongImports": 291,
+      "allMappedProvidersChecked": true,
+      "completedOffOnCycles": 2,
+      "managerCrashes": 0,
+      "halRestarts": 0,
+      "tombstones": 0,
+      "injectedHciResetTested": false
+    },
+    "mesa": {
+      "hostChecks": {
+        "import": "Passed 113 checks for YUV offsets and llvmpipe import bounds",
+        "metadata": {
+          "cases": 29,
+          "metadata_bytes": 40,
+          "passed": true,
+          "wire_bytes": 48
+        }
+      },
+      "ndk": "27.2.12479018",
+      "build": "independent-runtime-install-check",
+      "artifactSha256": {
+        "vulkan.lvp.so": "938a8747c820a689b0294a63c76dde98b8b2c6a793b57c4e4827eb165867003f",
+        "libgallium_dri.so": "a0691206c72e63a1cd5ece6f24eb5e09f3e7d8e3fc674184874a6bd7862352b3",
+        "libEGL_mesa.so": "02e94fd2174e6724d32a4ee9316d8a9d4c92f58fe951fbc1600e8870d12b0d17",
+        "libGLESv1_CM_mesa.so": "4282d80ef0c6a2f32570f19d1dde88c1df9d89811ef35ab32d7200227f5dcb5f",
+        "libGLESv2_mesa.so": "3c428e03b2fae4d15bf8617d13b79909663d8ce70415f93f71f5f95e51792ee3",
+        "libdrm.so": "8494acceb2f98aed6f065e98c5cadb904a7d959e7789ef915743ba4709b83ddb",
+        "libLLVM.so": "c3f122f0370e4e744b16baf639229a7ba0b16bccf5fdbd30c109c149bec6e743",
+        "libc++_shared.so": "cd110349c4a6d0a3efb4aee6beb1a621e243d2a9bc5566c96fbe0c38c9ca9d39",
+        "yuv": "3a897224bd6e4cc28278df5c4f490cedb0359ebe5802b6ef9cca3765d720f483",
+        "yuv-installed": "6beeabc92822aa74bd2b8419e8f7a83b9c2357cf335418f008c379edd8f3955e"
+      },
+      "verifiedFrames": 1024,
+      "verifiedPixels": 2097152,
+      "verifiedLayouts": 4,
+      "vulkanCpuDeviceAndQueue": true,
+      "installedRendererTested": false,
+      "applicationQualified": false
+    }
+  }
+}

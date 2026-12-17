@@ -1,0 +1,499 @@
+{
+  "changes": {
+    "defaults/bluejay-linux-amd64.json": {
+      "after": {
+        "mode": "0644",
+        "sha256": "5c1c9ec49e96222cfb33e42595e1a3ab379201cf2b6eb8104f3656144c1113cb"
+      },
+      "before": null
+    },
+    "defaults/bluejay-linux-arm.json": {
+      "after": null,
+      "before": {
+        "mode": "0644",
+        "sha256": "fd30074046910e54d7d24acbdedb37e67043b425a7c94a7925d16e374ee96bb0"
+      }
+    },
+    "install-toolchain.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "843786a24f63c63d480ed443383d82849794b41a2381995b5eab3745ddfa733e"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "5b2c87c997d2e23ec19bdd950e8095a32e6a05f912be49d69fdcbad774aa5bf6"
+      }
+    },
+    "upstream/examples/config-linux-amd64.json": {
+      "after": {
+        "mode": "0644",
+        "sha256": "5c1c9ec49e96222cfb33e42595e1a3ab379201cf2b6eb8104f3656144c1113cb"
+      },
+      "before": null
+    },
+    "upstream/examples/fingerprints/pixel-bluejay-android13.json": {
+      "after": {
+        "mode": "0644",
+        "sha256": "0c89afe163cba483a02a96b2e3b65a93fca0ee09427cec2f5a283eaf2688fcc2"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "81cbb51c545b57f955d68a6dbd728a92f721ea263387f2c05f3eefd4eae16702"
+      }
+    },
+    "upstream/examples/fingerprints/pixel-raven-android13.json": {
+      "after": {
+        "mode": "0644",
+        "sha256": "6b16cec7305a1802e9645ff747b1715aed79c1c1e2e56ee951eafee1d9b092cb"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "0a67b02103de1b514370fe3c9e9a65a2226b4febe9044e38c4e9729424494be3"
+      }
+    },
+    "upstream/native/xenoid-input/Makefile": {
+      "after": {
+        "mode": "0644",
+        "sha256": "458ddd6829188b9a908ec17424fe786e7260b3f9b551dbd67a208746ecc27923"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "907bdb51a73e4fc7f69d2a23f25dfe8bde4d46316da2ee940720d4638bdfe01e"
+      }
+    },
+    "upstream/native/xenoid-proxy-sandbox/xenoid-proxy-sandbox": {
+      "after": null,
+      "before": {
+        "mode": "0755",
+        "sha256": "6fe20e4854522155653c74f2f10e13813bef339b070571e362d0e1f41534dffa"
+      }
+    },
+    "upstream/native/xenoid-renderer/xenoid_renderer.c": {
+      "after": {
+        "mode": "0644",
+        "sha256": "66cfb3a19536b0d5e04c793afd342bca2416bbf0571b0e9ba059121194552579"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "8ac3f204037c1d3abc6460b28dc8316e25b8adfb48387db0c4544fa3e25448fd"
+      }
+    },
+    "upstream/profiles/runtime-v1/scripts/make-runtime-context.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "3da5cce36a5df3103754d7dad2dd758eece0ccd435974c9f10b270645da08f8a"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "6e0df372dba0f9d08b8750af0d96580f8e2dd4ea0afd3f764d8a41543f8789e3"
+      }
+    },
+    "upstream/profiles/runtime-v1/scripts/patch-runtime-props.py": {
+      "after": {
+        "mode": "0755",
+        "sha256": "a4515d3f6a346ce9f2fa032888a3fcc99357079ea810174bff88c316ad7df7f2"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "b745c5422160c6f5af9b469045639341ea685f20f30a3f4f2ec16be8a652a782"
+      }
+    },
+    "upstream/scripts/android-sdk-root.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "d8360d5d0cdf64e1891e385a31c2ae60436f267be342dd9290f8fcf462ac3305"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "c821df1aeac158ffd045d5bb7a9de2195b1bb988851fa2929403928540a529be"
+      }
+    },
+    "upstream/scripts/build-camera-hal.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "79fda852cd3bc6e387169457b88d4c95ab8ef3b3b7c2e9129af9dd111fc91cbb"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "f3f92c9ae6fe422a9a97039e3d248d0cab9c48b09171ba6efbe4420d7d86b623"
+      }
+    },
+    "upstream/scripts/build-gles-renderer.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "17cd950f2c4fc3d4f91dff0fa8d319e0979da55a056e09819a961e1ed218ac9f"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "e5290fa46970b0aee409f9ca0738819392359686f189d9c63313c0efdfaf7fe0"
+      }
+    },
+    "upstream/scripts/build-gralloc.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "2a82824b9d02a08b4c04c7922858001a24bb7e289b00421adb01cc0ad3ee1f71"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "4ade16f199717d5e2e09097c061597afda3ab7dec9910a0d3246206cb4dd237c"
+      }
+    },
+    "upstream/scripts/build-hwcomposer.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "43b35cc5cf5e2c14e595bdcd2fb869122f4d7d8902b8106d2720a10805d9f8c0"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "480845b32e9f905ed6a761f5336ce5b3dddcd1e24967d6a1ac29ea77f3c200bd"
+      }
+    },
+    "upstream/scripts/build-keymint.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "150ef59bbd99bf4fd15d4a5260faac281f3d8d46926368a496840879a529f4c7"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "1c2d04373b676de7df2df80a49455b88eb328db989ba19bf5bbd6cd4b5c01b40"
+      }
+    },
+    "upstream/scripts/build-native-for-arch.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "83cb30169c4f78172eae08594782bc4aa037286c2842c0feff81bbaf04b0eddf"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "191d6c8a9f17b16392d871b2c8cea202ac8f42230b2e3410908e988e97e4ae03"
+      }
+    },
+    "upstream/scripts/build-native-input.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "57892604519354d891a5de3f78e5b49354696e0440c9c7dcd7c635d85879579a"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "104133f77d67ba56a0f9254849be432378650848c9cd38ae06cd5bf45cb5bfbc"
+      }
+    },
+    "upstream/scripts/build-native-netctl.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "0fba86cc0e1457b2524d8644969804e90b517c954bd04e30c2897a2590ef64e5"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "a3f96d6d1ba873fc29e284583b683196567b5dcf776551a650554d639aeeb14d"
+      }
+    },
+    "upstream/scripts/build-native-profile.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "666d47c562cd8c696019ecfc6c6027ea4aeeb8c5609d6743e6723bc70f4132b3"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "e0cf85f71cfca8a6044652e809e756ef1afd0e2ba918d67e9a33e73a24f705bd"
+      }
+    },
+    "upstream/scripts/build-native-renderer.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "1798fda4b28c6cb2426729802eaa657d67750fce9ddd3ff7435b408ead317efd"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "e755d964d2fe93befe927db12ce8afd4ba07488a9d7942c2ceb99dc1986d6fd2"
+      }
+    },
+    "upstream/scripts/build-native-rootd.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "fd26074df9eed112859f0a7c5794b051e08a43a15674b00837978ca2097d7607"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "58f2f3a8287dd3da64ede68f277101ea37ad386217cf163fa2b413e49fc276dd"
+      }
+    },
+    "upstream/scripts/build-native-svcman.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "1c0ed8ac8d248fc1d25740797e8adc84766ebefb0a7678f3e1036b6dca374ffe"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "a5e6d7a06992edf703cc430b83fd29be6c767eee7c7824f4c668dbbde0068899"
+      }
+    },
+    "upstream/scripts/build-profile-hwcomposer.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "c4673b7ab23daced181ec0b48f4a5d8d6a8fecf333c2cc9b3892942c28ce3025"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "b4c58de2205b1b38a2846616823d1a3f174b4cf2d14e1ce4b536d61f2bd3c403"
+      }
+    },
+    "upstream/scripts/build-profile-pacer.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "445d32452eb7c11832017f3c3b8db2ff7b377ed8a632fd4a71a8bb65b9231948"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "9d493bfea08b628eb4800ad35fd31597f257136fc7bc43712dc62e2d5396d5c0"
+      }
+    },
+    "upstream/scripts/build-proxy-sandbox.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "9fd3c102bbb362b9a1804db04577de6cd0eff81e19add6be87ac3f987fa2d582"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "fb7e3011647f3ecfb41920c23da21b3d3c363592292aebfe569358797a1463bb"
+      }
+    },
+    "upstream/scripts/build-radio-config.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "e26c3d2d05ba6c665462f44715ce38ce4770ddb16d6ad1d0fde2ce5f8b150689"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "27ec78de71b8b48a4b3143a7c02a24d7f256d942ae3d515f038f0e2145c86f55"
+      }
+    },
+    "upstream/scripts/build-ril.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "275966e160ce16d8d8837c3a1dd1044913b37542d91da17f9b315830059e7af8"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "58cac34e5e3e3c05d9cee7baa3d876df9070c114b00bb921da89a95a271643e9"
+      }
+    },
+    "upstream/scripts/build-sensors-hal.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "4e4685cbccde212e68614b50afbbb58613d91f4b48728115449e4165fa919b9e"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "3d3eb564fa30d5fd29cc09f900bc9c72f847076c052c8ea806f631118c48691e"
+      }
+    },
+    "upstream/scripts/google_services_smoke_contract.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "2eb65163fbf53ebf099c128e74f19f6b140300afafc74a1c4458b44e227680f4"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "fc48abb4817dcafba6e0561290f20853365ee55f70567553cef333bf31cfdcd1"
+      }
+    },
+    "upstream/scripts/import-pixel-template.py": {
+      "after": {
+        "mode": "0755",
+        "sha256": "6f82f51b31b3d5a596e9c97135b9593bc17c933273f462b682f4a9893258fa3e"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "a47610ee6ad823361c4e6526cf1b77b75f562bffd30e19669386ac0a0128f25f"
+      }
+    },
+    "upstream/scripts/install-linux-amd64-runtime.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "2c7d2b060664498db87ea4e3648cfb7e7264d94bcdea215683570eed433b2394"
+      },
+      "before": null
+    },
+    "upstream/scripts/make-rootfs-image.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "047171bb2e37e2cfb4227efc0e9ea3bfe805d1ec284ac8f5d505e0e60bb56b1d"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "4158ec10c7c0fc46293cbb6ae6fd5597382aedb7c593629b7ee89ef57a539325"
+      }
+    },
+    "upstream/scripts/make-runtime-context.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "1610342a460a24f756cdc4e785cf4cbb1a26c2c267c20a258974fd8f932904f5"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "ff40c32ff8553c8293fe7203d9100d18be8cdcc2517031704de90ca482731054"
+      }
+    },
+    "upstream/scripts/platform-libs.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "cd732a2e8746b390fb9f0172c04e20217c509fec4f9de26a8f70920db83a695c"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "3a9ce17c4fd153e78dc552726bb56ae777165fbb68a771b46098bbd65b366df7"
+      }
+    },
+    "upstream/scripts/profile-gles-renderer.py": {
+      "after": {
+        "mode": "0755",
+        "sha256": "bdc9f4ee37eddc34cab0da9754aa21297786c24841de85c0a583995be7cfa8a4"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "48c41ac7fbca6fb98c79e9f1f2ce09ac9e4a89071b6aa95314fb27af1c3e1934"
+      }
+    },
+    "upstream/scripts/redroid-preflight.sh": {
+      "after": {
+        "mode": "0755",
+        "sha256": "0d3a67bd3c8661a93e767c4a61b7c0d9e7d715a17fced4805d40c6ba03a8630b"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "34c61d305d308ecf80766a57b0e936171a759c718db367eeaac854ba1ca2c8a8"
+      }
+    },
+    "upstream/scripts/renderer-platform-library.py": {
+      "after": {
+        "mode": "0755",
+        "sha256": "089517dcf141ae12988e055b95af3699899c1ef0af8ee2dfddb45091d08726dd"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "93d7763db640fae2cdcfa562b8ee401bb3f823b3a0c4c53eac0a47d87b8971ca"
+      }
+    },
+    "upstream/src/xenoid/artifacts.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "3e06eac04b56d72c4f0906a2280647a04c268a6e4d522fa79912ed43b6e6ac1d"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "aad2e70de322304ccbaab32253863f840c32cf8fcc9618f1a80d3a9f3642cb50"
+      }
+    },
+    "upstream/src/xenoid/backend.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "6f7580e9ee8baa2674dc7e76a88c05f17d56616634a55933c55fed03ad5233aa"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "3f9947a6626a2e84a8f4638776c851c3dce5763fcfa3a629f8234edf1ee53483"
+      }
+    },
+    "upstream/src/xenoid/cli.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "c608ce03d8ded2b0c53c345388e0d5072bf68e162707c64c1553fc2f7d0323dd"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "28cf8e0d1fff7e25578da06188e95a29920700c2655292801b65434b6c766efb"
+      }
+    },
+    "upstream/src/xenoid/cold_profile.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "a6ca677d8203c0c73bf2c85c96367ce35c82d621ae9c6c5f63a495fd8ea94166"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "89b876063a212ccb55aa22c0d2929f2e21872b484418951dd1243acb6df64da7"
+      }
+    },
+    "upstream/src/xenoid/config.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "b29d01065b11e3dc4aa046ad9b8f5d7268120019e3ac7afcf2bafab84eab7253"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "875f68f7bc8a5f1a6b0c41c85dd88d2f9a12fe59aa32fd538f18a7303bd19137"
+      }
+    },
+    "upstream/src/xenoid/gates.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "6f62e6247f54aced0b75674156e70da727cd7e02f5d38ecc3063af4fbf57569d"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "f070efc8dbe00a18735e676c6f26c53499b4411af94652a95287a84c01b25cac"
+      }
+    },
+    "upstream/src/xenoid/graphics.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "4140754f032a9f2d371344373da37bc2cda8f7b4d390546072d3f6c79aa90f8e"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "a0df80a814e539517522d0e505ff9198de4c400e6041ea9b39489d850feba511"
+      }
+    },
+    "upstream/src/xenoid/graphics_abi.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "ce78bb7e0f7e7c946aaa14757c98fae2a2ca1d0d9ee21d507e7e03c25ced960b"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "c367cfefea95de88c4a78566b90cd96d1b8badc4de8a47508fadb0381768446f"
+      }
+    },
+    "upstream/src/xenoid/runtime_image.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "31d865fd19cda9b54472e464c2ac5aa03cd480fcd8e036481623ac44bb61b02b"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "d325bb1ea0014efcf2a5f07054d9877d28ac381a301f89cf06e380bf1f65d9de"
+      }
+    },
+    "upstream/src/xenoid/util.py": {
+      "after": {
+        "mode": "0644",
+        "sha256": "357240f7d4c3ce9d7c3a9704c76ff787939acb1149e50d2eda9673431086e885"
+      },
+      "before": {
+        "mode": "0644",
+        "sha256": "e0c66bf34a5b2ff1b1d0920b907b5fbf5997c52c60a6ec84f2897db4829d18a8"
+      }
+    },
+    "xenoid-fleet": {
+      "after": {
+        "mode": "0755",
+        "sha256": "1d1a6c478804888a6d729f5661bd770762ba715b8f3b304ae26fd1d75036384a"
+      },
+      "before": {
+        "mode": "0755",
+        "sha256": "aa60d00c5eb1a076da171bd84abb917afb2e8f7ae44db27b0c7d6b66f321142a"
+      }
+    }
+  },
+  "gitTree": "76cd44948d63fb5e35e70f5da2fdf59cd73809f1",
+  "image": "redroid/redroid@sha256:36d6d21bcf7e92d78eabaa6f1748e5cf0e9fb15176c0091794168be012c5c22e",
+  "platform": "linux/amd64",
+  "reviewedArchiveSha256": "92f75a55395d213f5fcb179a59d2a122b5105653088d7ad9e8e593b832f99cbe",
+  "revision": "c07e56b4aef8cd7e4d56eed11c84781369d29997",
+  "runtimeQualification": null,
+  "schema": "dev.xenoid.amd64-source/v1",
+  "sdkManifestSha256": "166fbaa638c48bb14335bef8abd2790c03c5e5b88724ce43d5bb1f9baf605427",
+  "source128Sha256": "6c9d44264a34988de42a048ddb921fb4fc6b5ee1ceab6e1abca7a4324c584ee6",
+  "upstreamArchiveSha256": "f6e08f92d8bdd369ffa25e92a2e16591b9677fff986f3685b2e03e5b322e46de"
+}
